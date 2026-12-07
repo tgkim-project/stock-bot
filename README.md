@@ -2,7 +2,10 @@
 
 토스증권 Open API 기반 주식 자동매매 봇. 설계는 [docs/DESIGN.md](docs/DESIGN.md) 참고.
 
-> 현재 단계: **M1 (기반)** — 설정, 토스 API 클라이언트(인증·호출 한도·재시도·조회 API), `stockbot check`.
+> 현재 단계: **M2 (데이터)** 완료
+> - M1: 설정, 토스 API 클라이언트(인증·호출 한도·재시도·조회 API), `stockbot check`
+> - M2: 과거 캔들 증분 수집(SQLite), N분봉 리샘플링, 장 운영 정보
+>
 > 주문 생성·정정·취소 기능은 아직 없다.
 
 ## 준비
@@ -31,6 +34,22 @@ copy .env.example .env   # 값 채우기
 
 > 토큰은 클라이언트당 1개만 유효하다. 새로 발급하면 이전 토큰이 즉시 무효화되므로,
 > 같은 `client_id` 로 봇을 여러 개 띄우지 말 것. 토큰은 `data/token.json` 에 캐시되어 재사용된다.
+
+## 과거 데이터 수집
+
+```powershell
+# 일봉 (기본 5년) / 1분봉 (기본 30일). 이미 받은 구간은 건너뛰고 새 봉만 받는다.
+.venv\Scripts\stockbot sync-data 005930 000660 AAPL --interval 1d
+.venv\Scripts\stockbot sync-data 005930 --interval 1m --since 2026-11-01
+
+# 저장된 봉 보기. 분봉은 1분봉을 리샘플링한다 (1m 2m 3m 5m 10m 15m 20m 30m 60m, 1d)
+.venv\Scripts\stockbot bars 005930 --timeframe 5m --limit 20
+```
+
+- 데이터는 `data/stockbot.db` (SQLite) 에 저장된다. 수정주가 기준.
+- 진행 중인 봉은 저장하지 않는다. 일봉은 다음 날부터 저장된다.
+- 액면분할 등으로 수정주가가 바뀌면 자동으로 감지해서 그 종목을 처음부터 다시 받는다.
+- 국내 1분봉은 2022-11-23 이후만 제공된다.
 
 ## 테스트
 

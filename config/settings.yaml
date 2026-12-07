@@ -18,3 +18,8 @@ toss:
   rate_limit_safety_factor: 0.7
   # 토큰 만료 몇 초 전에 미리 재발급할지 (토큰 수명 24시간)
   token_refresh_margin_seconds: 1800
+
+# stockbot sync-data 에서 --since 를 생략했을 때 받을 기간
+history:
+  daily_lookback_days: 1825   # 일봉 5년
+  minute_lookback_days: 30    # 1분봉 30일 (국내 1분봉은 2022-11-23 이후만 제공)

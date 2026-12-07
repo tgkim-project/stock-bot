@@ -29,15 +29,27 @@ class TossConfig(BaseModel):
     token_refresh_margin_seconds: int = Field(1800, ge=60, le=43200)
 
 
+class HistoryConfig(BaseModel):
+    """sync-data 에서 --since 를 생략했을 때 받을 기간."""
+
+    daily_lookback_days: int = Field(1825, ge=1)  # 일봉 기본 5년
+    minute_lookback_days: int = Field(30, ge=1)  # 1분봉 기본 30일 (국내 1분봉은 2022-11-23 이후만 제공)
+
+
 class AppConfig(BaseModel):
     mode: Mode = "paper"
     data_dir: Path = Path("data")
     log_level: str = "INFO"
     toss: TossConfig = Field(default_factory=TossConfig)
+    history: HistoryConfig = Field(default_factory=HistoryConfig)
 
     @property
     def token_cache_path(self) -> Path:
         return self.data_dir / "token.json"
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "stockbot.db"
 
 
 class Secrets(BaseSettings):

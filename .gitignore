@@ -3,8 +3,8 @@
 .env.*
 !.env.example
 
-# 런타임 데이터 (토큰 캐시, DB, 킬스위치 파일, 로그)
-data/
+# 런타임 데이터 (토큰 캐시, DB, 킬스위치 파일, 로그) — 루트의 data/ 만. src/stockbot/data/ 는 소스 코드
+/data/
 *.db
 *.db-wal
 *.db-shm

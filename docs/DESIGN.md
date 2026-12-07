@@ -206,6 +206,11 @@ class Broker(Protocol):
 - 1분봉 확정 방식: 매 분 +2초에 해당 종목 직전 1분봉을 REST로 조회해 확정 → `BarEvent` 발행. (FAQ: `1m` timestamp는 봉 **종료** 시각, 진행 중 봉은 값이 바뀜)
 - 종목 수 × 분당 1회 = `MARKET_DATA_CHART`(20/s) 한도 내에서 수십 종목까지 무리 없음.
 - `history.py`: 백테스트용 과거 데이터 증분 수집. `before` 커서로 200개씩 페이지네이션, DB에 upsert.
+  - 원본 주기(`1m`, `1d`)만 저장하고 수정주가(`adjusted=true`) 기준.
+  - 진행 중인 봉은 저장하지 않음 (1m: 종료 시각이 미래, 1d: 거래일이 오늘 이후).
+  - 증분 수집 시 마지막 저장 구간과 N개(1m 30개, 1d 5개)를 겹쳐 다시 받아 덮어씀 → 늦게 반영된 체결 보정.
+  - **수정주가 변경 감지**: 겹친 구간 중 가장 오래된 봉의 종가가 저장값과 다르면(액면분할·배당락 등) 그 종목·주기를 지우고 전체 재수집. 분할 전후 가격이 한 시계열에 섞이는 것을 막는다.
+  - 과거 구간을 끝까지 받은 뒤에만 `sync_state.complete_since` 기록 → 중간에 끊기면 다음 실행 때 이어서 백필.
 - `calendar.py`: `GET /market-calendar/KR`로 당일 세션(`preMarket`/`regularMarket`/`afterMarket`) 시간 로드. `integrated == null`이면 휴장 → 봇 대기.
 
 ### 6.4 `strategy/` — 전략

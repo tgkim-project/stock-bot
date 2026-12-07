@@ -13,11 +13,11 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from datetime import datetime, time as dtime, timedelta, timezone
+from datetime import datetime, time as dtime
+
+from stockbot.clock import KST
 
 log = logging.getLogger(__name__)
-
-KST = timezone(timedelta(hours=9), "KST")  # 한국은 서머타임이 없어 고정 오프셋으로 충분
 
 # 공식 문서 Rate Limits 표 (초당 최대 요청 수). 변경될 수 있으므로 응답 헤더로 보정한다.
 DEFAULT_LIMITS: dict[str, float] = {

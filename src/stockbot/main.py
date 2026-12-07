@@ -1,6 +1,8 @@
 """stockbot CLI.
 
-    stockbot check            토스 API 연결 점검 (조회 전용)
+    stockbot check                       토스 API 연결 점검 (조회 전용)
+    stockbot sync-data 005930 --interval 1d   과거 캔들 수집 → data/stockbot.db
+    stockbot bars 005930 --timeframe 5m  저장된 봉 보기
 """
 
 from __future__ import annotations
@@ -9,6 +11,7 @@ import argparse
 import asyncio
 import logging
 import sys
+from datetime import date
 from pathlib import Path
 
 from stockbot import __version__
@@ -38,6 +41,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_check = sub.add_parser("check", help="토스 API 연결 점검 (조회만, 주문 없음)")
     p_check.add_argument("--symbol", default="005930", help="시세 조회에 쓸 종목 (기본: 005930)")
+
+    p_sync = sub.add_parser("sync-data", help="과거 캔들을 받아 DB 에 저장 (증분)")
+    p_sync.add_argument("symbols", nargs="+", help="종목 심볼 (예: 005930 AAPL)")
+    p_sync.add_argument("--interval", choices=["1d", "1m"], default="1d", help="원본 주기 (기본: 1d)")
+    p_sync.add_argument(
+        "--since", type=date.fromisoformat, default=None, help="YYYY-MM-DD 이후 (기본: 설정의 history 기간)"
+    )
+
+    p_bars = sub.add_parser("bars", help="DB 에 저장된 봉 보기 (분봉은 1분봉을 리샘플링)")
+    p_bars.add_argument("symbol")
+    p_bars.add_argument("--timeframe", default="1d", help="1d, 1m, 3m, 5m, 10m, 15m, 30m, 60m ... (기본: 1d)")
+    p_bars.add_argument("--limit", type=int, default=20, help="최근 몇 개 (기본: 20)")
     return parser
 
 
@@ -62,6 +77,16 @@ def main(argv: list[str] | None = None) -> int:
         from stockbot.check import run_check
 
         return asyncio.run(run_check(config, secrets, symbol=args.symbol))
+
+    if args.command == "sync-data":
+        from stockbot.cli_data import run_sync
+
+        return asyncio.run(run_sync(config, secrets, args.symbols, args.interval, args.since))
+
+    if args.command == "bars":
+        from stockbot.cli_data import run_bars
+
+        return run_bars(config, args.symbol, args.timeframe, args.limit)
 
     print(f"알 수 없는 명령: {args.command}", file=sys.stderr)
     return 2
