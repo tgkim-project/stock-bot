@@ -24,6 +24,7 @@ from stockbot.toss.errors import (
     TossNetworkError,
 )
 from stockbot.toss.http import AccountNotConfiguredError
+from stockbot.toss.models import Holdings
 from stockbot.toss.ratelimit import KST
 
 Printer = Callable[[str], None]
@@ -86,7 +87,20 @@ def explain(e: Exception) -> str:
 def _money(value: Decimal, currency: str = "KRW") -> str:
     if currency == "KRW":
         return f"{value:,.0f} 원"
-    return f"{value:,} {currency}"
+    return f"{value:,.2f} {currency}"  # 소수점 주식으로 6자리까지 오므로 표시만 2자리
+
+
+def _holdings_summary(h: Holdings) -> str:
+    """보유 종목 수(국내/해외)와 통화별 평가금액. 원화만 보여주면 미국 주식이 0원으로 보인다."""
+    kr = sum(1 for i in h.items if i.market_country == "KR")
+    us = sum(1 for i in h.items if i.market_country == "US")
+    value = h.market_value.amount
+    parts = []
+    if value.krw or not value.usd:
+        parts.append(_money(value.krw))
+    if value.usd:
+        parts.append(_money(value.usd, "USD"))
+    return f"{len(h.items)}종목 (국내 {kr} / 해외 {us}), 평가금액 {' + '.join(parts)}"
 
 
 def _rate_percent(rate: Decimal) -> str:
@@ -184,11 +198,7 @@ async def run_check(
                 rep.skip(name, "계좌가 선택되지 않아 건너뜁니다")
         else:
             try:
-                h = await rest.holdings()
-                rep.ok(
-                    "보유 주식",
-                    f"{len(h.items)}종목, 평가금액 {_money(h.market_value.amount.krw)}",
-                )
+                rep.ok("보유 주식", _holdings_summary(await rest.holdings()))
             except TossError as e:
                 rep.fail("보유 주식", explain(e))
             try:

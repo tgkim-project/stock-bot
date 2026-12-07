@@ -31,9 +31,24 @@ async def test_all_ok(app_config, secrets):
     assert "[OK  ] 계좌 선택 - accountSeq=1" in out
     assert "005930 현재가 72,000 원" in out
     assert "5,000,000 원" in out
+    assert "2종목 (국내 1 / 해외 1), 평가금액 7,200,000 원 + 1,785.00 USD" in out
     assert "KR 0.015%" in out
     assert "12345678901" not in out  # 계좌번호 전체는 출력하지 않는다
     assert "[FAIL]" not in out
+
+
+async def test_us_only_holdings_show_usd_value(app_config, secrets):
+    # 미국 주식만 보유하면 원화 평가금액은 0 — USD 금액이 보여야 한다
+    body = load_fixture("holdings")
+    body["result"]["marketValue"]["amount"] = {"krw": "0", "usd": "1785"}
+    body["result"]["items"] = [i for i in body["result"]["items"] if i["marketCountry"] == "US"]
+    with respx.mock(base_url=BASE_URL, assert_all_called=False) as mock:
+        _register_all(mock)
+        mock["holdings"].respond(json=body)
+        code, out = await _run(app_config, secrets)
+    assert code == 0, out
+    assert "1종목 (국내 0 / 해외 1), 평가금액 1,785.00 USD" in out
+    assert "평가금액 0 원" not in out
 
 
 async def test_ip_not_allowed_stops_early(app_config, secrets):
