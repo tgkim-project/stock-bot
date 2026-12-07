@@ -1,0 +1,29 @@
+# 비밀값 — 절대 커밋 금지
+.env
+.env.*
+!.env.example
+
+# 런타임 데이터 (토큰 캐시, DB, 킬스위치 파일, 로그)
+data/
+*.db
+*.db-wal
+*.db-shm
+token.json
+logs/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# 에디터/OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

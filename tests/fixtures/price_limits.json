@@ -1,0 +1,8 @@
+{
+  "result": {
+    "timestamp": "2026-03-25T09:30:00.123+09:00",
+    "upperLimitPrice": "93000",
+    "lowerLimitPrice": "50400",
+    "currency": "KRW"
+  }
+}

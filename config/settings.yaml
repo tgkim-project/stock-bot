@@ -1,0 +1,20 @@
+# stock-bot 기본 설정. 비밀값(client_id/secret 등)은 여기 넣지 말고 .env 에 둔다.
+
+# check | backtest | paper | live  (M1 에서는 check 만 동작)
+mode: paper
+
+# 토큰 캐시, DB, 로그 등 런타임 데이터 위치 (.gitignore 대상)
+data_dir: data
+
+log_level: INFO
+
+toss:
+  base_url: https://openapi.tossinvest.com
+  ws_url: wss://openapi-ws.tossinvest.com/ws/v1
+  timeout_seconds: 10
+  # 조회 요청 재시도 횟수 (429 / 5xx / 네트워크 오류)
+  max_retries: 3
+  # 공식 TPS 한도에 곱하는 안전계수 (0.7 = 한도의 70% 까지만 사용)
+  rate_limit_safety_factor: 0.7
+  # 토큰 만료 몇 초 전에 미리 재발급할지 (토큰 수명 24시간)
+  token_refresh_margin_seconds: 1800
