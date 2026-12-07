@@ -360,6 +360,9 @@ class Signal:
 1. **M1 기반**: 프로젝트 골격, 설정, `toss/` (auth·ratelimit·http·rest 조회 API), `stockbot check`
 2. **M2 데이터**: 캔들 수집·저장, 장 캘린더, 리샘플링
 3. **M3 백테스트**: Strategy 인터페이스, BacktestBroker, 예제 전략, 성과 지표
+   - 구현 메모: 백테스트는 브로커 객체 대신 `BacktestEngine` 이 직접 체결한다 (신호 → 다음 봉 시가 체결, 매도 먼저).
+     실시간 경로(M4)에서 같은 `Portfolio`·`CostModel`·`sizing` 을 PaperBroker 가 재사용한다.
+     KR 1분봉에는 08:00~20:00 (대체거래소 포함) 봉이 섞여 있으므로 정규장만 쓰려면 전략에서 거를 것.
 4. **M4 실시간**: WsClient, MarketData, PaperBroker, Risk, OMS, Portfolio, Reconciler
 5. **M5 운영**: 텔레그램, KillSwitch, Docker, 일일 리포트
 6. **M6 실거래**: TossBroker 주문 경로, 소액 live

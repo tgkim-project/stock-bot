@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
@@ -36,12 +37,45 @@ class HistoryConfig(BaseModel):
     minute_lookback_days: int = Field(30, ge=1)  # 1분봉 기본 30일 (국내 1분봉은 2022-11-23 이후만 제공)
 
 
+class CostConfig(BaseModel):
+    commission_rate: Decimal = Field(Decimal("0.00015"), ge=0, lt=1)
+    sell_tax_rate: Decimal = Field(Decimal("0"), ge=0, lt=1)
+    slippage_bps: Decimal = Field(Decimal("5"), ge=0, le=1000)
+
+
+def _default_costs() -> dict[str, CostConfig]:
+    return {
+        # 국내: 수수료 0.015% (추정), 증권거래세 0.20% (2026년 기준 추정 — 확인 필요)
+        "KRW": CostConfig(commission_rate=Decimal("0.00015"), sell_tax_rate=Decimal("0.0020"), slippage_bps=Decimal("5")),
+        # 미국: 수수료 0.1% (추정), SEC fee 등은 무시
+        "USD": CostConfig(commission_rate=Decimal("0.001"), sell_tax_rate=Decimal("0"), slippage_bps=Decimal("5")),
+    }
+
+
+class BacktestConfig(BaseModel):
+    """백테스트 기본값. 통화별로 초기 현금과 비용을 둔다."""
+
+    initial_cash: dict[str, Decimal] = Field(
+        default_factory=lambda: {"KRW": Decimal(10_000_000), "USD": Decimal(10_000)}
+    )
+    costs: dict[str, CostConfig] = Field(default_factory=_default_costs)
+
+    def cash_for(self, currency: str) -> Decimal:
+        if currency not in self.initial_cash:
+            raise ConfigError(f"backtest.initial_cash 에 {currency} 가 없습니다")
+        return self.initial_cash[currency]
+
+    def costs_for(self, currency: str) -> CostConfig:
+        return self.costs.get(currency, CostConfig())
+
+
 class AppConfig(BaseModel):
     mode: Mode = "paper"
     data_dir: Path = Path("data")
     log_level: str = "INFO"
     toss: TossConfig = Field(default_factory=TossConfig)
     history: HistoryConfig = Field(default_factory=HistoryConfig)
+    backtest: BacktestConfig = Field(default_factory=BacktestConfig)
 
     @property
     def token_cache_path(self) -> Path:

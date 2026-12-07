@@ -1,0 +1,11 @@
+# 예제 전략: 이동평균 교차. 학습·검증용이며 수익을 기대하는 전략이 아니다.
+#   stockbot backtest config/strategies/sma_cross.yaml
+name: sma_kr
+strategy: sma_cross
+timeframe: 1d
+# 종목 코드는 반드시 따옴표로 (따옴표 없는 000660 은 YAML 에서 숫자 432 가 된다)
+symbols: ["005930", "000660"]
+params:
+  fast: 5
+  slow: 20
+  weight: 0.1   # 종목당 평가자산의 10% (리스크 규칙: 주문 1건 ≤ 10%)

@@ -3,6 +3,7 @@
     stockbot check                       토스 API 연결 점검 (조회 전용)
     stockbot sync-data 005930 --interval 1d   과거 캔들 수집 → data/stockbot.db
     stockbot bars 005930 --timeframe 5m  저장된 봉 보기
+    stockbot backtest config/strategies/sma_cross.yaml   DB 데이터로 전략 백테스트
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import asyncio
 import logging
 import sys
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 from stockbot import __version__
@@ -53,6 +55,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_bars.add_argument("symbol")
     p_bars.add_argument("--timeframe", default="1d", help="1d, 1m, 3m, 5m, 10m, 15m, 30m, 60m ... (기본: 1d)")
     p_bars.add_argument("--limit", type=int, default=20, help="최근 몇 개 (기본: 20)")
+
+    p_bt = sub.add_parser("backtest", help="DB 에 저장된 봉으로 전략 백테스트")
+    p_bt.add_argument("strategy", type=Path, help="전략 설정 YAML (예: config/strategies/sma_cross.yaml)")
+    p_bt.add_argument("--since", type=date.fromisoformat, default=None, help="시작일 YYYY-MM-DD (기본: 데이터 처음)")
+    p_bt.add_argument("--until", type=date.fromisoformat, default=None, help="종료일 YYYY-MM-DD (기본: 데이터 끝)")
+    p_bt.add_argument("--cash", type=Decimal, default=None, help="초기 현금 (기본: 설정의 backtest.initial_cash)")
+    p_bt.add_argument("--trades", type=int, default=10, help="출력할 최근 체결 수 (기본: 10)")
     return parser
 
 
@@ -87,6 +96,13 @@ def main(argv: list[str] | None = None) -> int:
         from stockbot.cli_data import run_bars
 
         return run_bars(config, args.symbol, args.timeframe, args.limit)
+
+    if args.command == "backtest":
+        from stockbot.cli_backtest import run_backtest
+
+        return run_backtest(
+            config, args.strategy, since=args.since, until=args.until, cash=args.cash, trades=args.trades
+        )
 
     print(f"알 수 없는 명령: {args.command}", file=sys.stderr)
     return 2
