@@ -32,6 +32,50 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (symbol, interval)
     ) WITHOUT ROWID;
     """,
+    # v2: 주문(write-ahead) / 체결 / 페이퍼 계좌
+    """
+    CREATE TABLE orders (
+        client_order_id TEXT    PRIMARY KEY,   -- {strategy}-{YYMMDDHHMMSS}-{seq}, 토스 멱등키
+        strategy        TEXT    NOT NULL,
+        broker          TEXT    NOT NULL,      -- 'paper' | 'toss'
+        broker_order_id TEXT,
+        symbol          TEXT    NOT NULL,
+        side            TEXT    NOT NULL,      -- BUY | SELL
+        order_type      TEXT    NOT NULL,      -- MARKET | LIMIT
+        quantity        TEXT    NOT NULL,
+        limit_price     TEXT,
+        status          TEXT    NOT NULL,      -- NEW PENDING PARTIAL_FILLED FILLED CANCELED REJECTED UNKNOWN
+        filled_qty      TEXT    NOT NULL DEFAULT '0',
+        avg_fill_price  TEXT,
+        reason          TEXT    NOT NULL DEFAULT '',
+        error           TEXT,
+        created_at      INTEGER NOT NULL,
+        updated_at      INTEGER NOT NULL
+    );
+    CREATE INDEX orders_by_status ON orders (broker, strategy, status);
+
+    CREATE TABLE fills (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        client_order_id TEXT    NOT NULL REFERENCES orders (client_order_id),
+        broker          TEXT    NOT NULL,
+        strategy        TEXT    NOT NULL,
+        symbol          TEXT    NOT NULL,
+        side            TEXT    NOT NULL,
+        quantity        TEXT    NOT NULL,
+        price           TEXT    NOT NULL,
+        commission      TEXT    NOT NULL,
+        tax             TEXT    NOT NULL,
+        ts              INTEGER NOT NULL
+    );
+    CREATE INDEX fills_by_strategy ON fills (broker, strategy, id);
+
+    CREATE TABLE paper_accounts (
+        name          TEXT    PRIMARY KEY,     -- 전략 name
+        currency      TEXT    NOT NULL,
+        initial_cash  TEXT    NOT NULL,
+        created_at    INTEGER NOT NULL
+    );
+    """,
 ]
 
 

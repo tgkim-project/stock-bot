@@ -5,7 +5,7 @@
 수집 규칙
 1. 진행 중인 봉은 저장하지 않는다 (값이 아직 바뀜).
    - 1m: 종료 시각(ts)이 현재 이후면 제외
-   - 1d: 거래일(KST 날짜)이 오늘 이후면 제외 → 일봉은 다음 날부터 저장된다
+   - 1d: 거래일(그 시장 현지 날짜)이 오늘 이후면 제외 → 일봉은 다음 날부터 저장된다
 2. 증분 수집: 최신부터 받아 이미 저장된 마지막 봉을 지나 `overlap` 개만큼 겹칠 때까지 받는다.
    겹친 구간은 새 값으로 덮어써서 늦게 반영된 체결도 바로잡는다.
 3. 수정주가 변경 감지: 겹친 구간 중 가장 오래된 봉의 종가가 저장값과 다르면
@@ -22,8 +22,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
-from stockbot.clock import KST, ensure_aware, now_utc
+from stockbot.clock import ensure_aware, now_utc
 from stockbot.data.bars import Bar
+from stockbot.market import bar_is_final
 from stockbot.storage.bars import BarStore
 from stockbot.toss.models import CandlePage
 from stockbot.toss.rest import MAX_CANDLES, TossRestClient
@@ -96,10 +97,8 @@ class CandleSyncer:
 
     # ---- 내부 -------------------------------------------------------------
 
-    def _is_final(self, interval: str, ts: datetime, now: datetime) -> bool:
-        if interval == "1m":
-            return ts <= now
-        return ts.astimezone(KST).date() < now.astimezone(KST).date()
+    def _is_final(self, symbol: str, interval: str, ts: datetime, now: datetime) -> bool:
+        return bar_is_final(symbol, interval, ts, now)
 
     async def _page(self, symbol: str, interval: str, before: datetime | None, report: SyncReport) -> CandlePage:
         report.requests += 1
@@ -124,7 +123,8 @@ class CandleSyncer:
                 oldest_overlap = min(old, key=lambda b: b.ts)
                 deepest = (oldest_overlap, self._store.get(symbol, interval, oldest_overlap.ts))
                 overlapped += len(old)
-            report.upserted += self._store.upsert(interval, [b for b in bars if self._is_final(interval, b.ts, now)])
+            final = [b for b in bars if self._is_final(symbol, interval, b.ts, now)]
+            report.upserted += self._store.upsert(interval, final)
 
             if overlapped >= need:
                 break
@@ -158,7 +158,7 @@ class CandleSyncer:
             bars = [
                 Bar.from_candle(symbol, c)
                 for c in page.candles
-                if c.timestamp >= stop_at and self._is_final(interval, c.timestamp, now)
+                if c.timestamp >= stop_at and self._is_final(symbol, interval, c.timestamp, now)
             ]
             report.upserted += self._store.upsert(interval, bars)
 

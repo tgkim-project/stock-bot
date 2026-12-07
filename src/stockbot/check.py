@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -15,6 +16,7 @@ from decimal import Decimal
 import httpx
 
 from stockbot.config import AppConfig, ConfigError, Secrets
+from stockbot.market import market_of
 from stockbot.toss.client import TossClient
 from stockbot.toss.errors import (
     InvalidClientError,
@@ -26,6 +28,9 @@ from stockbot.toss.errors import (
 from stockbot.toss.http import AccountNotConfiguredError
 from stockbot.toss.models import Holdings
 from stockbot.toss.ratelimit import KST
+from stockbot.toss.ws import Connector, WsClient, websockets_connector
+
+WS_CHECK_TIMEOUT = 10.0
 
 Printer = Callable[[str], None]
 
@@ -107,6 +112,36 @@ def _rate_percent(rate: Decimal) -> str:
     return f"{(rate * 100).normalize():f}%"
 
 
+async def _check_ws(rep: Reporter, config: AppConfig, tokens, symbol: str, connector: Connector | None) -> None:
+    """웹소켓 접속 → 체결 채널 구독 선언 → ack 확인 (최대 10초). 시세만 받고 주문 채널은 쓰지 않는다."""
+    if connector is None:
+        rep.skip("웹소켓", "점검 생략")
+        return
+    ws = WsClient(config.toss.ws_url, tokens, connector=connector)
+    channel = f"trade:{market_of(symbol)}"
+    await ws.set_subscriptions({channel: [symbol]})
+    task = asyncio.create_task(ws.run())
+    waiter = asyncio.create_task(ws.acked.wait())
+    try:
+        await asyncio.wait({task, waiter}, timeout=WS_CHECK_TIMEOUT, return_when=asyncio.FIRST_COMPLETED)
+        if task.done() and task.exception() is not None:
+            raise task.exception()  # type: ignore[misc]
+        if not ws.acked.is_set():
+            rep.fail("웹소켓", f"{WS_CHECK_TIMEOUT:.0f}초 안에 구독 응답이 없습니다")
+        elif ws.subscribed:
+            rep.ok("웹소켓", f"구독 확정 {', '.join(sorted(ws.subscribed))}")
+        else:
+            rep.fail("웹소켓", f"구독 거부 {ws.rejected}")
+    except TossError as e:
+        rep.fail("웹소켓", explain(e))
+    finally:
+        waiter.cancel()
+        await ws.stop()
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await task
+
+
 async def run_check(
     config: AppConfig,
     secrets: Secrets,
@@ -115,6 +150,7 @@ async def run_check(
     out: Printer = print,
     transport: httpx.AsyncBaseTransport | None = None,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ws_connector: Connector | None = websockets_connector,
 ) -> int:
     rep = Reporter(out=out)
     rep.info("토스증권 Open API 연결 점검 (조회 전용, 주문 없음)")
@@ -214,7 +250,7 @@ async def run_check(
             except TossError as e:
                 rep.fail("수수료", explain(e))
 
-        rep.skip("웹소켓", "M4 에서 추가 예정")
+        await _check_ws(rep, config, toss.tokens, symbol, ws_connector)
 
     rep.info("점검 완료: " + ("문제 없음" if rep.exit_code == 0 else f"실패 {rep.failures}건"))
     return rep.exit_code

@@ -4,6 +4,7 @@
     stockbot sync-data 005930 --interval 1d   과거 캔들 수집 → data/stockbot.db
     stockbot bars 005930 --timeframe 5m  저장된 봉 보기
     stockbot backtest config/strategies/sma_cross.yaml   DB 데이터로 전략 백테스트
+    stockbot paper config/strategies/sma_cross.yaml      실시간 시세로 페이퍼 트레이딩 (주문 API 호출 없음)
 """
 
 from __future__ import annotations
@@ -62,6 +63,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_bt.add_argument("--until", type=date.fromisoformat, default=None, help="종료일 YYYY-MM-DD (기본: 데이터 끝)")
     p_bt.add_argument("--cash", type=Decimal, default=None, help="초기 현금 (기본: 설정의 backtest.initial_cash)")
     p_bt.add_argument("--trades", type=int, default=10, help="출력할 최근 체결 수 (기본: 10)")
+
+    p_paper = sub.add_parser("paper", help="실시간 시세로 페이퍼 트레이딩 (가상 체결, 실제 주문 없음)")
+    p_paper.add_argument("strategy", type=Path, help="전략 설정 YAML")
+    p_paper.add_argument("--minutes", type=float, default=None, help="이 시간(분) 후 종료 (기본: Ctrl+C 까지)")
+    p_paper.add_argument("--cash", type=Decimal, default=None, help="새 페이퍼 계좌 초기 현금 (기본: backtest.initial_cash)")
+    p_paper.add_argument("--reset", action="store_true", help="이 전략의 페이퍼 계좌·주문·체결 기록 초기화")
     return parser
 
 
@@ -103,6 +110,16 @@ def main(argv: list[str] | None = None) -> int:
         return run_backtest(
             config, args.strategy, since=args.since, until=args.until, cash=args.cash, trades=args.trades
         )
+
+    if args.command == "paper":
+        from stockbot.app import run_paper
+
+        try:
+            return asyncio.run(
+                run_paper(config, secrets, args.strategy, cash=args.cash, minutes=args.minutes, reset=args.reset)
+            )
+        except KeyboardInterrupt:
+            return 130
 
     print(f"알 수 없는 명령: {args.command}", file=sys.stderr)
     return 2

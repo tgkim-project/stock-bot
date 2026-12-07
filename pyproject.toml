@@ -13,6 +13,8 @@ dependencies = [
     "pydantic>=2.6",
     "pydantic-settings>=2.2",
     "PyYAML>=6.0",
+    "websockets>=13.0",
+    "tzdata>=2024.1",  # Windows 에는 IANA 시간대 DB 가 없어 zoneinfo 용으로 필요
 ]
 
 [project.optional-dependencies]

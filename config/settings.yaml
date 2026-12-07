@@ -1,6 +1,6 @@
 # stock-bot 기본 설정. 비밀값(client_id/secret 등)은 여기 넣지 말고 .env 에 둔다.
 
-# check | backtest | paper | live  (M1 에서는 check 만 동작)
+# check | backtest | paper | live  (live 는 M6 전까지 없음)
 mode: paper
 
 # 토큰 캐시, DB, 로그 등 런타임 데이터 위치 (.gitignore 대상)
@@ -38,3 +38,18 @@ backtest:
       commission_rate: 0.001     # 0.1%
       sell_tax_rate: 0
       slippage_bps: 5
+
+# 주문 전 리스크 규칙 (페이퍼·실거래 공통). 비율은 평가자산 대비
+risk:
+  max_order_pct: 0.10          # 매수 1건 ≤ 10%
+  max_position_pct: 0.20       # 종목당 보유 ≤ 20%
+  max_gross_pct: 0.90          # 총 투자 비중 ≤ 90%
+  daily_loss_pct: 0.02         # 당일 -2% 이면 신규 매수 중단
+  max_orders_per_minute: 20
+  max_orders_per_day: 200
+  max_price_deviation_pct: 0.05   # 지정가가 현재가에서 5% 넘게 벗어나면 거부
+  max_order_value:             # 1건 금액 상한 (1억 원 이상은 토스가 별도 확인을 요구)
+    KRW: 99000000
+    USD: 70000
+  block_warnings: [LIQUIDATION_TRADING, INVESTMENT_WARNING, INVESTMENT_RISK, OVERHEATED, "VI_*"]
+  max_consecutive_errors: 5    # 시세 조회 연속 실패 시 킬스위치

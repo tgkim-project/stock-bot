@@ -364,6 +364,12 @@ class Signal:
      실시간 경로(M4)에서 같은 `Portfolio`·`CostModel`·`sizing` 을 PaperBroker 가 재사용한다.
      KR 1분봉에는 08:00~20:00 (대체거래소 포함) 봉이 섞여 있으므로 정규장만 쓰려면 전략에서 거를 것.
 4. **M4 실시간**: WsClient, MarketData, PaperBroker, Risk, OMS, Portfolio, Reconciler
+   - 구현 메모: 실시간 봉은 웹소켓 체결로 만들지 않고 REST 1분봉 폴링(매분 +3초)으로 완성 봉만 쓴다
+     (체결 채널은 유실 가능·누적 거래량 없음). 웹소켓 체결은 현재가·페이퍼 체결 기준가로만 쓴다.
+   - 페이퍼 상태(초기 현금·주문·체결)는 DB(v2: orders / fills / paper_accounts)에 남고, 시작 시 체결 기록을 재생해 복원한다.
+     OMS 장부와 PaperBroker 잔고를 매 주기 대사하고 불일치 시 킬스위치.
+   - 일봉 완성 판정은 종목 시장의 현지 날짜 기준 (미국 일봉을 KST 날짜로 판정하던 M2 버그 수정).
+   - 미국 장 시간은 캘린더 API 가 없어 뉴욕 평일 09:30~16:00 으로만 판단 (휴장일 미반영).
 5. **M5 운영**: 텔레그램, KillSwitch, Docker, 일일 리포트
 6. **M6 실거래**: TossBroker 주문 경로, 소액 live
 

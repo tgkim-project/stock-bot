@@ -69,6 +69,27 @@ class BacktestConfig(BaseModel):
         return self.costs.get(currency, CostConfig())
 
 
+class RiskConfig(BaseModel):
+    """주문 전 리스크 규칙 (docs/DESIGN.md 7장). 비율은 평가자산(equity) 대비."""
+
+    max_order_pct: Decimal = Field(Decimal("0.10"), gt=0, le=1)  # 매수 1건 한도
+    max_position_pct: Decimal = Field(Decimal("0.20"), gt=0, le=1)  # 종목당 보유 한도
+    max_gross_pct: Decimal = Field(Decimal("0.90"), gt=0, le=1)  # 총 투자 비중 한도
+    daily_loss_pct: Decimal = Field(Decimal("0.02"), gt=0, lt=1)  # 당일 손실이 이만큼이면 신규 매수 중단
+    max_orders_per_minute: int = Field(20, ge=1)
+    max_orders_per_day: int = Field(200, ge=1)
+    max_price_deviation_pct: Decimal = Field(Decimal("0.05"), gt=0, lt=1)  # 지정가 fat-finger
+    # 1억 원 이상은 토스가 confirmHighValueOrder 를 요구 → 그 아래로 제한
+    max_order_value: dict[str, Decimal] = Field(
+        default_factory=lambda: {"KRW": Decimal(99_000_000), "USD": Decimal(70_000)}
+    )
+    # 이 경고가 붙은 종목은 주문 안 함. '*' 로 끝나면 접두사 일치
+    block_warnings: list[str] = Field(
+        default_factory=lambda: ["LIQUIDATION_TRADING", "INVESTMENT_WARNING", "INVESTMENT_RISK", "OVERHEATED", "VI_*"]
+    )
+    max_consecutive_errors: int = Field(5, ge=1)  # 연속 오류가 이만큼이면 킬스위치
+
+
 class AppConfig(BaseModel):
     mode: Mode = "paper"
     data_dir: Path = Path("data")
@@ -76,6 +97,11 @@ class AppConfig(BaseModel):
     toss: TossConfig = Field(default_factory=TossConfig)
     history: HistoryConfig = Field(default_factory=HistoryConfig)
     backtest: BacktestConfig = Field(default_factory=BacktestConfig)
+    risk: RiskConfig = Field(default_factory=RiskConfig)
+
+    @property
+    def kill_switch_path(self) -> Path:
+        return self.data_dir / "KILL"
 
     @property
     def token_cache_path(self) -> Path:

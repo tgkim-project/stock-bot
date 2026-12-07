@@ -17,7 +17,7 @@ def _register_all(mock: respx.MockRouter) -> None:
 
 async def _run(app_config, secrets):
     lines: list[str] = []
-    code = await run_check(app_config, secrets, out=lines.append, sleep=FakeTime().sleep)
+    code = await run_check(app_config, secrets, out=lines.append, sleep=FakeTime().sleep, ws_connector=None)
     return code, "\n".join(lines)
 
 
