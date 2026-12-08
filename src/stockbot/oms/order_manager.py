@@ -92,15 +92,17 @@ class OrderManager:
     async def restore(self) -> None:
         """DB 에 열린 상태로 남은 주문을 브로커 상태로 맞춘다."""
         for o in self.store.load_open(self.broker.name, self.strategy):
+            # 먼저 열린 주문으로 올린다: 실거래 브로커는 fetch_order 중에 놓친 체결을 리스너로 보낸다
+            self.open[o.client_order_id] = o
             snap = await self.broker.fetch_order(o)
+            if o.client_order_id not in self.open:
+                continue  # 그 사이 체결·취소로 닫힘
             if snap is None:
                 o.status = "CANCELED"
                 o.error = (o.error + "; " if o.error else "") + "재시작 시 브로커에 없는 주문"
-                o.updated_at = self._clock()
-                self.store.update(o)
+                self._finish(o)
                 log.warning("열린 주문 정리 (브로커에 없음): %s", o.client_order_id)
-            else:
-                self.open[o.client_order_id] = o
+            elif snap.status != o.status or snap.fill is not None:
                 await self.on_update(snap)
 
     # ── 주문 ──────────────────────────────────────────────
@@ -187,8 +189,10 @@ class OrderManager:
     async def resync(self) -> None:
         """웹소켓 재연결 등으로 이벤트를 놓쳤을 수 있을 때 브로커 상태로 맞춘다."""
         for o in list(self.open.values()):
+            if o.client_order_id not in self.open:
+                continue
             snap = await self.broker.fetch_order(o)
-            if snap is not None and snap.status != o.status:
+            if snap is not None and o.client_order_id in self.open and (snap.status != o.status or snap.fill is not None):
                 await self.on_update(snap)
 
     # ── 브로커 이벤트 ─────────────────────────────────────

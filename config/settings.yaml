@@ -1,6 +1,6 @@
 # stock-bot 기본 설정. 비밀값(client_id/secret 등)은 여기 넣지 말고 .env 에 둔다.
 
-# check | backtest | paper | live  (live 는 M6 전까지 없음)
+# check | backtest | paper | live  (live 는 stockbot live 로만 실행)
 mode: paper
 
 # 토큰 캐시, DB, 로그 등 런타임 데이터 위치 (.gitignore 대상)
@@ -64,3 +64,19 @@ ops:
   stale_bar_minutes: 10      # 장중 새 봉이 이만큼(+봉 주기) 없으면 알림
   cancel_open_on_kill: true  # 킬스위치가 켜지면 미체결 주문 전부 취소
   backup_keep: 7             # 장 마감 후 data/backup/ 에 DB 백업, 최근 N개 유지 (0 = 안 함)
+
+# 실거래 (stockbot live). **실제 돈이 움직인다.**
+# enabled: true 와 실행 옵션 --i-understand-real-money 둘 다 있어야 시작한다. 한도는 risk 와 겹치면 작은 쪽.
+live:
+  enabled: false
+  budget:                    # 봇이 쓸 수 있는 돈 (봇 장부의 초기 현금). 계좌의 다른 돈·종목은 건드리지 않는다
+    KRW: 1000000
+    USD: 700
+  # max_order_value:         # 1건 금액 상한. 적지 않으면 예산과 같다 (필요해지면 통화별로 적는다)
+  #   KRW: 100000
+  max_orders_per_day: 10
+  max_order_pct: 1.0         # 매수 1건 ≤ 예산의 100% (risk.max_order_pct 대신)
+  max_position_pct: 1.0      # 종목당 보유 ≤ 예산의 100% (risk.max_position_pct 대신)
+  max_symbols: 2             # 전략 종목 수 상한
+  limit_slippage_bps: 30     # 시장가 대신 지정가: 매수 현재가 +0.3%, 매도 -0.3% (호가 단위 맞춤)
+  reconcile_confirm: 2       # 같은 잔고 불일치가 연속 N번이면 킬스위치 (체결 직후 잔고 반영 지연 대비)

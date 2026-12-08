@@ -85,9 +85,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_paper.add_argument("--cash", type=Decimal, default=None, help="새 페이퍼 계좌 초기 현금 (기본: backtest.initial_cash)")
     p_paper.add_argument("--reset", action="store_true", help="이 전략의 페이퍼 계좌·주문·체결 기록 초기화")
 
-    p_rep = sub.add_parser("report", help="일일 결과 기록 보기 (paper 가 장 마감 때 저장)")
+    p_live = sub.add_parser("live", help="실거래 (실제 돈으로 토스 주문). live.enabled + --i-understand-real-money 필요")
+    p_live.add_argument("strategy", type=Path, help="전략 설정 YAML")
+    p_live.add_argument("--minutes", type=float, default=None, help="이 시간(분) 후 종료 (기본: Ctrl+C 까지)")
+    p_live.add_argument(
+        "--i-understand-real-money", dest="confirmed", action="store_true",
+        help="실제 돈으로 주문한다는 것을 이해했다는 확인 (없으면 시작하지 않음)",
+    )
+
+    p_rep = sub.add_parser("report", help="일일 결과 기록 보기 (paper/live 가 장 마감 때 저장)")
     p_rep.add_argument("strategy", help="전략 설정 YAML 또는 전략 name")
     p_rep.add_argument("--days", type=int, default=30, help="최근 며칠 (기본: 30)")
+    p_rep.add_argument("--live", action="store_true", help="실거래 기록 보기 (기본: 페이퍼)")
 
     sub.add_parser("telegram", help="텔레그램 봇 확인, chat_id 찾기, 테스트 메시지")
     return parser
@@ -144,10 +153,22 @@ def main(argv: list[str] | None = None) -> int:
         except KeyboardInterrupt:
             return 130
 
+    if args.command == "live":
+        from stockbot.live_runner import run_live
+
+        try:
+            return asyncio.run(
+                _until_sigterm(
+                    run_live(config, secrets, args.strategy, confirmed=args.confirmed, minutes=args.minutes)
+                )
+            )
+        except KeyboardInterrupt:
+            return 130
+
     if args.command == "report":
         from stockbot.cli_ops import run_report
 
-        return run_report(config, args.strategy, days=args.days)
+        return run_report(config, args.strategy, days=args.days, broker="toss" if args.live else "paper")
 
     if args.command == "telegram":
         from stockbot.cli_ops import run_telegram

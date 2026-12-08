@@ -39,7 +39,8 @@ from stockbot.config import AppConfig, ConfigError, Secrets
 from stockbot.data.bars import Bar
 from stockbot.data.calendar import MarketCalendar
 from stockbot.data.live import LiveBarFeed
-from stockbot.domain import ZERO, Fill, Position, Signal
+from stockbot.broker.base import Broker
+from stockbot.domain import ZERO, Fill, OrderRequest, Position, Signal
 from stockbot.execution.costs import CostModel
 from stockbot.execution.sizing import order_for_signal
 from stockbot.market import currency_of, market_date, market_of, market_tz
@@ -131,6 +132,10 @@ def _duration(delta: timedelta) -> str:
 
 
 class PaperRunner:
+    """페이퍼 실행기. 실거래(LiveRunner)는 이것을 상속해 브로커·주문 준비·대사만 바꾼다."""
+
+    label = "페이퍼"
+
     def __init__(
         self,
         config: AppConfig,
@@ -165,20 +170,19 @@ class PaperRunner:
         calendar = MarketCalendar(rest) if "kr" in markets else None
         self.session = SessionHours(calendar)
         self.guard = SymbolGuard(rest, config.risk.block_warnings, clock=clock)
-        c = config.backtest.costs_for(currency)
-        self.broker = PaperBroker(
-            broker_pf, CostModel(c.commission_rate, c.sell_tax_rate, c.slippage_bps), session=self.session, clock=clock
-        )
+        self.toss = toss
+        self.broker: Broker = self._make_broker(config, broker_pf, currency, clock)
         self.kill = KillSwitch(config.kill_switch_path)
         self.risk = RiskManager(
             config.risk, self.kill, self.guard, self.session, self.symbols, currency,
-            orders_today=store.count_since("paper", strategy.name, self._day_start(clock())), tz=self.tz,
+            orders_today=store.count_since(self.broker.name, strategy.name, self._day_start(clock())), tz=self.tz,
         )
         self.oms = OrderManager(
             strategy.name, self.broker, store, self.risk, self.kill, ledger, clock=clock, on_fill=self._on_fill,
             max_consecutive_errors=config.risk.max_consecutive_errors,
         )
-        self.reconciler = Reconciler(self.broker, ledger, self.kill, self.symbols)
+        self.ledger = ledger
+        self.reconciler = self._make_reconciler(ledger)
         self.feed = LiveBarFeed(rest, self.symbols, strategy.timeframe, clock=clock)
         assert toss.tokens is not None
         self.ws = WsClient(config.toss.ws_url, toss.tokens, connector=ws_connector)
@@ -200,6 +204,33 @@ class PaperRunner:
         self._stale_alerted = False
         self._report_day: date | None = None
 
+    # ── 실거래가 바꾸는 부분 ──────────────────────────────
+    def _make_broker(
+        self, config: AppConfig, broker_pf: Portfolio, currency: str, clock: Callable[[], datetime]
+    ) -> Broker:
+        c = config.backtest.costs_for(currency)
+        self.paper = PaperBroker(
+            broker_pf, CostModel(c.commission_rate, c.sell_tax_rate, c.slippage_bps), session=self.session, clock=clock
+        )
+        return self.paper
+
+    def _make_reconciler(self, ledger: Portfolio) -> Reconciler:
+        return Reconciler(self.broker, ledger, self.kill, self.symbols)
+
+    async def _on_price(self, symbol: str, price: Decimal, ts: datetime) -> None:
+        """새 가격 → 페이퍼 브로커 가상 체결."""
+        await self.paper.on_price(symbol, price, ts)
+
+    async def prepare_order(self, req: OrderRequest, price: Decimal) -> OrderRequest | None:
+        """sizing 결과를 브로커에 낼 모양으로 (페이퍼는 그대로)."""
+        return req
+
+    def subscriptions(self) -> dict[str, list[str]]:
+        return {f"trade:{market_of(self.symbols[0])}": list(self.symbols)}
+
+    async def _sync_orders(self) -> None:
+        """매 주기 대사 전에 주문 상태를 맞춘다 (페이퍼는 할 일 없음)."""
+
     # ── 출력·알림 ─────────────────────────────────────────
     def say(self, text: str, *, alert: bool = True) -> None:
         """콘솔에 쓰고 (alert 면) 알림도 보낸다."""
@@ -219,7 +250,7 @@ class PaperRunner:
             return
         self.ctx.update_price(t.symbol, t.price, t.ts)
         self.ctx.ticks += 1
-        await self.broker.on_price(t.symbol, t.price, t.ts)
+        await self._on_price(t.symbol, t.price, t.ts)
 
     async def _on_ws_connected(self, reconnect: bool) -> None:
         if reconnect:
@@ -259,8 +290,13 @@ class PaperRunner:
         )
         if req is None:
             return
+        req = await self.prepare_order(req, price)
+        if req is None:
+            return
         o = await self.oms.submit(req, self.snapshot())
         head = f"[신호] {sig.symbol} {sig.reason} → {req.side} {req.quantity.normalize():f}주"
+        if req.limit_price is not None:
+            head += f" 지정가 {_money(req.limit_price, self.currency)}"
         if o is None:
             self.say(f"{head} 주문 안 함: {self.oms.last_rejection}")
         else:
@@ -272,7 +308,7 @@ class PaperRunner:
             self.bars_seen += 1
             self.ctx.add_bar(bar)
             self.ctx.update_price(bar.symbol, bar.close, bar.ts)
-            await self.broker.on_price(bar.symbol, bar.close, bar.ts)
+            await self._on_price(bar.symbol, bar.close, bar.ts)
             for sig in self.strategy.on_bar(bar, self.ctx):
                 await self.handle_signal(sig)
             qty = self.broker_pf.position_qty(bar.symbol)
@@ -409,7 +445,7 @@ class PaperRunner:
         now = self._clock()
         cur = self.currency
         eq = self.ctx.equity
-        lines = [f"[상태] {self.strategy.name} 페이퍼 ({self.strategy.timeframe}) {', '.join(self.symbols)}"]
+        lines = [f"[상태] {self.strategy.name} {self.label} ({self.strategy.timeframe}) {', '.join(self.symbols)}"]
         lines.append(
             f"가동 {_duration(now - self.started_at)} | 마지막 주기 {_fmt(self.last_step)} | "
             f"마지막 봉 {_fmt(self.feed.last_bar_ts)}"
@@ -459,15 +495,14 @@ class PaperRunner:
                 self.ctx.add_bar(b)
             if bars:
                 self.ctx.update_price(sym, bars[-1].close, bars[-1].ts)
-        channel = f"trade:{market_of(self.symbols[0])}"
-        await self.ws.set_subscriptions({channel: self.symbols})
+        await self.ws.set_subscriptions(self.subscriptions())
         self.strategy.on_start(self.ctx)
         now = self._clock()
         opened = [s for s in self.symbols if await self.session.is_open(s, now)]
         self._market_open = bool(opened)
         self._open_since = now if opened else None
         self.say(
-            f"페이퍼 시작: {self.strategy.name} ({self.strategy.timeframe}) {', '.join(self.symbols)} | "
+            f"{self.label} 시작: {self.strategy.name} ({self.strategy.timeframe}) {', '.join(self.symbols)} | "
             f"자산 {_money(self.ctx.equity, self.currency)} | 과거 봉 {sum(len(v) for v in warm.values())}개 | "
             f"장 열림: {', '.join(opened) or '없음'}"
         )
@@ -503,12 +538,18 @@ class PaperRunner:
             self.day = today
             self.day_start_equity = self.ctx.equity
         await self.on_bars(bars)
-        report = await self.reconciler.run()
-        self.last_reconcile = report
-        if not report.ok:
-            text = "[대사 불일치] " + "; ".join(report.mismatches)
-            self.say(text, alert=report.mismatches != self._last_mismatches)  # 같은 불일치는 한 번만 알림
-        self._last_mismatches = report.mismatches
+        try:
+            await self._sync_orders()
+            report = await self.reconciler.run()
+        except TossError as e:  # 실거래: 잔고·주문 조회 실패. 다음 주기에 다시 한다
+            self.say(f"[오류] 주문·잔고 조회 실패: {explain(e)}", alert=self.last_reconcile is not None)
+            self.last_reconcile = None
+        else:
+            self.last_reconcile = report
+            if not report.ok:
+                text = "[대사 불일치] " + "; ".join(report.mismatches)
+                self.say(text, alert=report.mismatches != self._last_mismatches)  # 같은 불일치는 한 번만 알림
+            self._last_mismatches = report.mismatches
         await self._check_kill()
         await self._check_session(now)
         self._heartbeat(now)
@@ -542,7 +583,7 @@ class PaperRunner:
         eq = self.ctx.equity
         ret = eq / initial_cash - 1 if initial_cash > 0 else ZERO
         lines = [
-            f"페이퍼 종료: 봉 {self.bars_seen}개, 체결 틱 {self.ctx.ticks}건, 주문 {self.oms.submitted}건, "
+            f"{self.label} 종료: 봉 {self.bars_seen}개, 체결 틱 {self.ctx.ticks}건, 주문 {self.oms.submitted}건, "
             f"체결 {len(self.session_fills)}건",
             f"  자산 {_money(eq, cur)} (초기 대비 {float(ret) * 100:+.2f}%), 현금 {_money(self.broker_pf.cash, cur)}, "
             f"실현손익 {_money(self.broker_pf.realized_pnl, cur)}",

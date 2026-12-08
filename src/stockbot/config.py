@@ -105,6 +105,37 @@ class OpsConfig(BaseModel):
     backup_keep: int = Field(7, ge=0)  # 장 마감 후 DB 백업을 몇 개 남길지 (0 = 백업 안 함)
 
 
+class LiveConfig(BaseModel):
+    """실거래 (M6). **실제 돈이 움직인다.** enabled 와 실행 옵션 --i-understand-real-money 둘 다 있어야 시작한다.
+
+    한도는 risk 설정과 겹치면 더 작은 쪽을 쓴다. 금액은 통화별.
+    """
+
+    enabled: bool = False
+    # 봇 장부의 초기 현금 = 봇이 쓸 수 있는 돈 (계좌의 나머지 돈·보유 종목은 건드리지 않는다)
+    budget: dict[str, Decimal] = Field(default_factory=lambda: {"KRW": Decimal(1_000_000), "USD": Decimal(700)})
+    # 1건 금액 상한. 통화가 없으면 예산과 같다 (예산 안에서만 쓰므로 따로 제한하지 않음)
+    max_order_value: dict[str, Decimal] = Field(default_factory=dict)
+    max_orders_per_day: int = Field(10, ge=1)
+    # 실거래에서 risk 의 비율 한도를 대신한다 (봇 예산 대비). 1 = 예산 전부까지
+    max_order_pct: Decimal = Field(Decimal(1), gt=0, le=1)
+    max_position_pct: Decimal = Field(Decimal(1), gt=0, le=1)
+    max_symbols: int = Field(2, ge=1)
+    # 시장가 대신 '즉시 체결되는 지정가': 매수는 현재가 +0.3%, 매도는 -0.3% (호가 단위 맞춤)
+    limit_slippage_bps: Decimal = Field(Decimal(30), ge=0, le=500)
+    reconcile_confirm: int = Field(2, ge=1)  # 같은 잔고 불일치가 연속 N번이면 킬스위치
+
+    def budget_for(self, currency: str) -> Decimal:
+        try:
+            return self.budget[currency]
+        except KeyError:
+            raise ConfigError(f"live.budget 에 {currency} 금액이 없습니다") from None
+
+    def order_cap_for(self, currency: str) -> Decimal:
+        """1건 금액 상한: 따로 정하지 않았으면 예산."""
+        return self.max_order_value.get(currency) or self.budget_for(currency)
+
+
 class AppConfig(BaseModel):
     mode: Mode = "paper"
     data_dir: Path = Path("data")
@@ -115,6 +146,7 @@ class AppConfig(BaseModel):
     risk: RiskConfig = Field(default_factory=RiskConfig)
     notify: NotifyConfig = Field(default_factory=NotifyConfig)
     ops: OpsConfig = Field(default_factory=OpsConfig)
+    live: LiveConfig = Field(default_factory=LiveConfig)
 
     @property
     def kill_switch_path(self) -> Path:

@@ -1,7 +1,9 @@
-"""토스 REST API 래퍼 (M1: 조회 전용).
+"""토스 REST API 래퍼.
 
-주문 생성·정정·취소, 조건주문은 OMS 와 함께 M4/M6 에서 추가한다.
+조회 API (M1) + 주문 생성·취소 (M6). 정정·조건주문은 쓰지 않는다.
 각 메서드의 group 은 공식 문서의 Rate Limits Group 이다.
+
+**주문 생성·취소는 실제 돈이 움직인다.** 이 메서드는 TossBroker(실거래 모드)만 부른다.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from stockbot.toss.models import (
     Holdings,
     KrMarketCalendar,
     Order,
+    OrderAck,
     OrderPage,
     Price,
     PriceLimits,
@@ -32,6 +35,7 @@ from stockbot.toss.models import (
 )
 
 _SYMBOL_RE = re.compile(r"^[A-Za-z0-9.\-]+$")
+_CLIENT_ORDER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,36}$")
 MAX_SYMBOLS = 200
 MAX_CANDLES = 200
 
@@ -191,3 +195,62 @@ class TossRestClient:
         path = f"/api/v1/orders/{quote(order_id, safe='')}"
         data = await self._http.get(path, group="ORDER_HISTORY", account=True)
         return Order.model_validate(data)
+
+    # ---- 주문 생성·취소 (실거래) ------------------------------------------------
+
+    async def create_order(
+        self,
+        *,
+        client_order_id: str,
+        symbol: str,
+        side: Literal["BUY", "SELL"],
+        order_type: Literal["LIMIT", "MARKET"],
+        quantity: Decimal,
+        price: Decimal | None = None,
+        time_in_force: Literal["DAY"] = "DAY",
+    ) -> OrderAck:
+        """주문 생성. clientOrderId 가 멱등키라 5xx·네트워크 오류는 같은 본문으로 재전송한다 (10분 안).
+
+        1억 원 이상 주문(confirmHighValueOrder)은 보내지 않는다 — 리스크 한도가 그 아래로 막는다.
+        """
+        if not _CLIENT_ORDER_ID_RE.match(client_order_id):
+            raise ValueError(f"clientOrderId 형식 오류: {client_order_id!r}")
+        if side not in ("BUY", "SELL") or order_type not in ("LIMIT", "MARKET"):
+            raise ValueError(f"주문 방향/유형 오류: {side} {order_type}")
+        if quantity <= 0:
+            raise ValueError(f"주문 수량은 양수여야 합니다: {quantity}")
+        if (order_type == "LIMIT") != (price is not None):
+            raise ValueError("지정가(LIMIT)는 price 가 필수, 시장가(MARKET)는 price 를 보내면 안 됩니다")
+        if price is not None and price <= 0:
+            raise ValueError(f"주문 가격은 양수여야 합니다: {price}")
+        body: dict[str, object] = {
+            "clientOrderId": client_order_id,
+            "symbol": _check_symbol(symbol),
+            "side": side,
+            "orderType": order_type,
+            "timeInForce": time_in_force,
+            "quantity": _decimal_str(quantity),
+        }
+        if price is not None:
+            body["price"] = _decimal_str(price)
+        data = await self._http.request(
+            "POST", "/api/v1/orders", group="ORDER", json=body, account=True, retry_unsafe=True
+        )
+        return OrderAck.model_validate(data)
+
+    async def cancel_order(self, order_id: str) -> str:
+        """주문 취소 요청. 취소 주문의 새 orderId 를 돌려준다 (원주문 orderId 와 다름).
+
+        멱등키가 없으므로 재전송하지 않는다 (결과를 모르면 주문 조회로 확인).
+        """
+        if not order_id:
+            raise ValueError("order_id 가 비어 있습니다")
+        path = f"/api/v1/orders/{quote(order_id, safe='')}/cancel"
+        data = await self._http.request("POST", path, group="ORDER", json={}, account=True)
+        return str(data["orderId"])
+
+
+def _decimal_str(value: Decimal) -> str:
+    """API 가 받는 십진 문자열 (지수 표기 없이, 불필요한 0 없이)."""
+    text = f"{value.normalize():f}"
+    return text

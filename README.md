@@ -167,6 +167,33 @@ docker compose logs -f
 - 봇이 매 주기 `data/heartbeat` 를 갱신하고, 15분 넘게 멈추면 HEALTHCHECK 가 unhealthy 로 표시한다.
 - 서버 IP 를 토스 **허용 IP** 에 등록해야 한다. PC 와 서버에서 **동시에 돌리지 말 것** (토큰이 서로를 무효화).
 
+## 실거래 (M6) — 실제 돈이 움직인다
+
+`stockbot live` 는 토스 주문 API 로 **실제 주문**을 낸다. 두 가지가 모두 있어야 시작한다:
+
+1. `config/settings.yaml` 의 `live.enabled: true`
+2. 실행 옵션 `--i-understand-real-money`
+
+```powershell
+.venv\Scripts\python -m stockbot.main live config/strategies/live_example.yaml --i-understand-real-money
+.venv\Scripts\python -m stockbot.main report config/strategies/live_example.yaml --live
+```
+
+- 전략 파일은 `config/strategies/live_example.yaml` 을 복사해 **종목을 직접 고른다** (예시는 비어 있어 그대로는 실행되지 않는다).
+- 한도 (`live:`): 봇 예산(봇 장부의 초기 현금) 100만 원, 하루 ≤ 10건, 종목 ≤ 2개.
+  1건 금액 상한은 따로 적지 않으면 예산과 같다 (`live.max_order_value` 로 통화별 지정 가능).
+  금액·횟수 한도는 `risk:` 와 겹치면 작은 쪽을 쓴다. 비율 한도는 `live.max_order_pct` / `max_position_pct`
+  (기본 100% = 예산 전부까지)가 `risk:` 값을 대신한다. 총 투자 비중(`risk.max_gross_pct` 90%)과
+  당일 손실 한도(`risk.daily_loss_pct` 2%)는 그대로 걸린다.
+- 시장가 신호는 **즉시 체결되는 지정가**로 낸다: 매수 현재가 +0.3%, 매도 -0.3% (호가 단위·상하한가 안). 남은 수량은 당일 유효.
+- 계좌의 다른 돈과 종목은 건드리지 않는다. 시작할 때 전략 종목을 봇 밖에서 들고 있으면 그 수량은 대사에서 뺀다.
+  계좌 수량이 봇 장부보다 적으면(봇이 산 주식을 직접 팔았으면) 킬스위치를 켜고 멈춘다.
+- 체결은 웹소켓 주문 이벤트(`personal:order`)로 받고, 매 주기 열린 주문을 조회해 놓친 이벤트를 메운다.
+  같은 잔고 불일치가 2번 연속이면 킬스위치.
+- 주문 전송 결과를 모르면(네트워크·서버 오류) 같은 `clientOrderId` 로 재전송하고(10분 멱등), 그래도 모르면
+  주문을 UNKNOWN 으로 두고 킬스위치를 켠다. 재시작하면 같은 종목·수량·가격의 주문을 찾아 맞춘다.
+- 실거래 중에는 같은 PC·서버에서 페이퍼를 따로 돌리지 말 것 (토큰이 서로를 무효화한다).
+
 ## 테스트
 
 ```powershell

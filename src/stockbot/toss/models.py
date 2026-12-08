@@ -257,6 +257,13 @@ class Order(ApiModel):
     execution: OrderExecution
 
 
+class OrderAck(ApiModel):
+    """주문 생성 응답."""
+
+    order_id: str
+    client_order_id: str | None = None
+
+
 class OrderPage(ApiModel):
     orders: list[Order]
     next_cursor: str | None = None

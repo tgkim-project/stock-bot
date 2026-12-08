@@ -76,8 +76,8 @@ class TokenBucket:
     def try_acquire(self) -> float:
         """토큰 1개 소비를 시도한다. 성공하면 0, 실패하면 기다려야 할 초를 돌려준다."""
         self._refill()
-        if self._tokens >= 1.0:
-            self._tokens -= 1.0
+        if self._tokens >= 1.0 - 1e-9:  # 부동소수점 오차(0.9999999…)로 아주 짧은 대기를 반복하지 않게
+            self._tokens = max(0.0, self._tokens - 1.0)
             return 0.0
         return (1.0 - self._tokens) / self.rate
 

@@ -1,0 +1,6 @@
+# 페이퍼 검증용 (M6 실거래 전 5거래일). 수익 전략이 아니라 주문 경로 점검용 예제.
+name: paper_kr5m
+strategy: sma_cross
+timeframe: 5m
+symbols: ["005930", "000660", "035420", "005380", "035720"]
+params: {fast: 5, slow: 20, weight: 0.1}

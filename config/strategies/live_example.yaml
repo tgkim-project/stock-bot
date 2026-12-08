@@ -1,0 +1,12 @@
+# 실거래 예시 (stockbot live). **실제 돈이 움직인다.**
+# 복사해서 종목을 직접 고른 뒤 쓴다. 아래 symbols 가 비어 있어 그대로는 실행되지 않는다.
+#   - live.max_symbols(기본 2)개 이하, 한 시장(국내 또는 미국)만
+#   - 1건 금액 상한은 기본으로 예산(live.budget)과 같다
+#   - weight 는 봇 예산 대비 목표 비중 (0.1 = 예산의 10%). 1주 가격이 목표 금액보다 비싸면 주문이 나가지 않는다
+#   - 비율 한도는 live.max_order_pct / max_position_pct (기본 100%), 총 투자 ≤ risk.max_gross_pct
+# 이 파일은 주문 경로 점검용 예제이며 투자 조언이 아니다.
+name: live_kr5m
+strategy: sma_cross
+timeframe: 5m
+symbols: []
+params: {fast: 5, slow: 20, weight: 0.1}
