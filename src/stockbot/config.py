@@ -161,6 +161,11 @@ class AppConfig(BaseModel):
         return self.data_dir / "stockbot.db"
 
     @property
+    def market_db_path(self) -> Path:
+        """모델 학습용 시장 데이터 (지수·수급·랭킹, M7). 거래 DB 와 분리."""
+        return self.data_dir / "market.db"
+
+    @property
     def heartbeat_path(self) -> Path:
         """운영 루프가 매 주기 갱신한다. Docker HEALTHCHECK 가 수정 시각을 본다."""
         return self.data_dir / "heartbeat"

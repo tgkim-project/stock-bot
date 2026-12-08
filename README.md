@@ -54,6 +54,18 @@ copy .env.example .env   # 값 채우기
 - 액면분할 등으로 수정주가가 바뀌면 자동으로 감지해서 그 종목을 처음부터 다시 받는다.
 - 국내 1분봉은 2022-11-23 이후만 제공된다.
 
+### 모델 학습용 시장 데이터 (M7)
+
+```powershell
+.venv\Scripts\python.exe -m stockbot.main sync-market --top 30 --candles
+```
+
+- 지수 KOSPI·KOSDAQ 일봉·1분봉, 시장 투자자별 매매대금, 랭킹(거래대금·상승·하락) → `data/market.db`
+- 대상 종목(`--symbols` + 거래대금 상위 `--top`, 투자 유의 제외)의 투자자별 매매동향·프로그램매매 → `data/market.db`
+- `--candles`: 대상 종목 1분봉 → `data/stockbot.db`
+- 조회 API 만 쓴다. 다른 봇이 돌고 있을 때는 토큰 캐시(`data/token.json`)가 살아 있을 때만 실행 (클라이언트당 토큰 1개).
+- 모델 자체는 별도 private 저장소(stock-bot-model)에 있고 전략 플러그인으로 연결한다.
+
 ## 백테스트
 
 ```powershell

@@ -268,3 +268,47 @@ class OrderPage(ApiModel):
     orders: list[Order]
     next_cursor: str | None = None
     has_next: bool = False
+
+
+# ---- 모델 학습용 시장 데이터 (M7) ----------------------------------------------
+
+
+class IndexCandle(ApiModel):
+    timestamp: datetime  # 문서상 '봉 시작 시각' (종목 캔들은 종료 시각) → 저장 시 1분봉은 +1분
+    open_price: Decimal
+    high_price: Decimal
+    low_price: Decimal
+    close_price: Decimal
+    volume: Decimal
+
+
+class IndexCandlePage(ApiModel):
+    candles: list[IndexCandle]
+    next_before: datetime | None = None
+
+
+class DailySeriesPage(ApiModel):
+    """종목 투자자별 매매동향·프로그램매매·시장 투자자별 매매대금 공통 (records 는 원본 dict 로 보관)."""
+
+    records: list[dict]
+    next_until: date | None = None
+
+
+class RankingPrice(ApiModel):
+    last_price: Decimal
+    base_price: Decimal
+    change_rate: Decimal | None = None
+
+
+class RankingItem(ApiModel):
+    rank: int
+    symbol: str
+    currency: str
+    price: RankingPrice
+    trading_volume: Decimal
+    trading_amount: Decimal
+
+
+class RankingPage(ApiModel):
+    ranked_at: datetime | None = None
+    rankings: list[RankingItem]

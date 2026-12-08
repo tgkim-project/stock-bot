@@ -2,6 +2,7 @@
 
     stockbot check                       토스 API 연결 점검 (조회 전용)
     stockbot sync-data 005930 --interval 1d   과거 캔들 수집 → data/stockbot.db
+    stockbot sync-market --top 30             모델용 지수·수급·랭킹 수집 → data/market.db
     stockbot bars 005930 --timeframe 5m  저장된 봉 보기
     stockbot backtest config/strategies/sma_cross.yaml   DB 데이터로 전략 백테스트
     stockbot paper config/strategies/sma_cross.yaml      실시간 시세로 페이퍼 트레이딩 (주문 API 호출 없음)
@@ -67,6 +68,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--since", type=date.fromisoformat, default=None, help="YYYY-MM-DD 이후 (기본: 설정의 history 기간)"
     )
 
+    p_mkt = sub.add_parser("sync-market", help="모델 학습용 시장 데이터 수집: 지수·수급·랭킹 → data/market.db (조회만)")
+    p_mkt.add_argument("--symbols", nargs="*", default=[], help="수급을 받을 국내 종목")
+    p_mkt.add_argument("--top", type=int, default=0, help="거래대금 상위 N 종목도 대상에 넣기 (투자 유의 제외, 0~100)")
+    p_mkt.add_argument("--since", type=date.fromisoformat, default=None, help="YYYY-MM-DD 이후 (기본: 설정의 history 기간)")
+    p_mkt.add_argument("--candles", action="store_true", help="대상 종목 1분봉도 받기 (→ data/stockbot.db)")
+
     p_bars = sub.add_parser("bars", help="DB 에 저장된 봉 보기 (분봉은 1분봉을 리샘플링)")
     p_bars.add_argument("symbol")
     p_bars.add_argument("--timeframe", default="1d", help="1d, 1m, 3m, 5m, 10m, 15m, 30m, 60m ... (기본: 1d)")
@@ -128,6 +135,15 @@ def main(argv: list[str] | None = None) -> int:
         from stockbot.cli_data import run_sync
 
         return asyncio.run(run_sync(config, secrets, args.symbols, args.interval, args.since))
+
+    if args.command == "sync-market":
+        from stockbot.cli_market import run_sync_market
+
+        return asyncio.run(
+            run_sync_market(
+                config, secrets, symbols=args.symbols, top=args.top, since=args.since, candles=args.candles
+            )
+        )
 
     if args.command == "bars":
         from stockbot.cli_data import run_bars

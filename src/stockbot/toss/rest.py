@@ -1,6 +1,6 @@
 """토스 REST API 래퍼.
 
-조회 API (M1) + 주문 생성·취소 (M6). 정정·조건주문은 쓰지 않는다.
+조회 API (M1, M7 시장 데이터) + 주문 생성·취소 (M6). 정정·조건주문은 쓰지 않는다.
 각 메서드의 group 은 공식 문서의 Rate Limits Group 이다.
 
 **주문 생성·취소는 실제 돈이 움직인다.** 이 메서드는 TossBroker(실거래 모드)만 부른다.
@@ -23,13 +23,16 @@ from stockbot.toss.models import (
     BuyingPower,
     CandlePage,
     Commission,
+    DailySeriesPage,
     Holdings,
+    IndexCandlePage,
     KrMarketCalendar,
     Order,
     OrderAck,
     OrderPage,
     Price,
     PriceLimits,
+    RankingPage,
     StockInfo,
     StockWarning,
 )
@@ -38,6 +41,13 @@ _SYMBOL_RE = re.compile(r"^[A-Za-z0-9.\-]+$")
 _CLIENT_ORDER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,36}$")
 MAX_SYMBOLS = 200
 MAX_CANDLES = 200
+MAX_DAILY_RECORDS = 100
+INDEX_SYMBOLS = ("KOSPI", "KOSDAQ")
+RANKING_TYPES = (
+    "MARKET_TRADING_AMOUNT", "MARKET_TRADING_VOLUME", "TOP_GAINERS", "TOP_LOSERS",
+    "TOSS_SECURITIES_TRADING_AMOUNT", "TOSS_SECURITIES_TRADING_VOLUME",
+)
+RANKING_DURATIONS = ("realtime", "1d", "1w", "1mo", "3mo", "6mo", "1y")
 
 _accounts = TypeAdapter(list[Account])
 _commissions = TypeAdapter(list[Commission])
@@ -155,6 +165,79 @@ class TossRestClient:
         }
         data = await self._http.get("/api/v1/candles", group="MARKET_DATA_CHART", params=params)
         return CandlePage.model_validate(data)
+
+    # ---- 모델 학습용 시장 데이터 (M7, 조회만) -----------------------------------
+
+    async def index_candles(
+        self, symbol: str, interval: Literal["1m", "1d"], *, count: int = MAX_CANDLES, before: datetime | str | None = None
+    ) -> IndexCandlePage:
+        """지수 캔들 (KOSPI·KOSDAQ). 최신순. timestamp 는 봉 시작 시각."""
+        if symbol not in INDEX_SYMBOLS:
+            raise ValueError(f"지수는 {INDEX_SYMBOLS} 만 지원합니다: {symbol!r}")
+        if interval not in ("1m", "1d"):
+            raise ValueError("interval 은 '1m' 또는 '1d' 만 지원합니다")
+        if not 1 <= count <= MAX_CANDLES:
+            raise ValueError(f"count 는 1~{MAX_CANDLES} 범위여야 합니다")
+        params = {"interval": interval, "count": count, "before": _iso(before)}
+        data = await self._http.get(
+            f"/api/v1/market-indicators/{symbol}/candles", group="MARKET_INDICATOR_CHART", params=params
+        )
+        return IndexCandlePage.model_validate(data)
+
+    async def _daily_series(self, path: str, group: str, count: int, until: date | None, **extra) -> DailySeriesPage:
+        if not 1 <= count <= MAX_DAILY_RECORDS:
+            raise ValueError(f"count 는 1~{MAX_DAILY_RECORDS} 범위여야 합니다")
+        data = await self._http.get(path, group=group, params={**extra, "count": count, "until": _iso(until)})
+        return DailySeriesPage.model_validate(data)
+
+    async def stock_investor_trading(
+        self, symbol: str, *, count: int = MAX_DAILY_RECORDS, until: date | None = None
+    ) -> DailySeriesPage:
+        """국내 종목 투자자별 매매동향 (일별 거래량, 최신순). 당일 기록은 저녁까지 잠정치."""
+        path = f"/api/v1/stocks/{quote(_check_symbol(symbol), safe='')}/investor-trading"
+        return await self._daily_series(path, "STOCK_TRADING_TREND", count, until)
+
+    async def program_trades(
+        self, symbol: str, *, count: int = MAX_DAILY_RECORDS, until: date | None = None
+    ) -> DailySeriesPage:
+        """국내 종목 프로그램매매 (일별 차익·비차익 거래량, 최신순)."""
+        path = f"/api/v1/stocks/{quote(_check_symbol(symbol), safe='')}/program-trades"
+        return await self._daily_series(path, "STOCK_TRADING_TREND", count, until)
+
+    async def market_investor_trading(
+        self, symbol: str, *, interval: str = "1d", count: int = MAX_DAILY_RECORDS, until: date | None = None
+    ) -> DailySeriesPage:
+        """코스피·코스닥 투자자별 매매대금 (최신순)."""
+        if symbol not in INDEX_SYMBOLS:
+            raise ValueError(f"지수는 {INDEX_SYMBOLS} 만 지원합니다: {symbol!r}")
+        if interval not in ("1d", "1w", "1mo", "1y"):
+            raise ValueError("interval 은 1d / 1w / 1mo / 1y 중 하나")
+        path = f"/api/v1/market-indicators/{symbol}/investor-trading"
+        return await self._daily_series(path, "MARKET_INDICATOR", count, until, interval=interval)
+
+    async def rankings(
+        self,
+        ranking_type: str,
+        *,
+        market: Literal["KR", "US"] = "KR",
+        duration: str = "1d",
+        count: int = 100,
+        exclude_caution: bool = False,
+    ) -> RankingPage:
+        if ranking_type not in RANKING_TYPES:
+            raise ValueError(f"랭킹 종류는 {RANKING_TYPES} 중 하나")
+        if duration not in RANKING_DURATIONS:
+            raise ValueError(f"기간은 {RANKING_DURATIONS} 중 하나")
+        if duration == "realtime" and ranking_type in ("TOP_GAINERS", "TOP_LOSERS"):
+            raise ValueError("상승·하락률 랭킹은 realtime 을 지원하지 않습니다")
+        if not 1 <= count <= 100:
+            raise ValueError("count 는 1~100 범위여야 합니다")
+        params = {
+            "type": ranking_type, "marketCountry": market, "duration": duration, "count": count,
+            "excludeInvestmentCaution": "true" if exclude_caution else "false",
+        }
+        data = await self._http.get("/api/v1/rankings", group="RANKING", params=params)
+        return RankingPage.model_validate(data)
 
     # ---- 장 운영 정보 ---------------------------------------------------------
 
