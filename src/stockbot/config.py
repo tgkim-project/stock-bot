@@ -90,6 +90,21 @@ class RiskConfig(BaseModel):
     max_consecutive_errors: int = Field(5, ge=1)  # 연속 오류가 이만큼이면 킬스위치
 
 
+class NotifyConfig(BaseModel):
+    """텔레그램 알림. 토큰·chat_id 는 .env (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID)."""
+
+    telegram: bool = True  # .env 에 토큰과 chat_id 가 있을 때만 실제로 동작
+    commands: bool = True  # /status /positions /stop /resume /report 명령 받기
+
+
+class OpsConfig(BaseModel):
+    """장시간 운영(페이퍼·실거래 공통)."""
+
+    stale_bar_minutes: int = Field(10, ge=1)  # 장중에 이 시간(+봉 주기) 넘게 새 봉이 없으면 알림
+    cancel_open_on_kill: bool = True  # 킬스위치가 켜지면 미체결 주문 전부 취소
+    backup_keep: int = Field(7, ge=0)  # 장 마감 후 DB 백업을 몇 개 남길지 (0 = 백업 안 함)
+
+
 class AppConfig(BaseModel):
     mode: Mode = "paper"
     data_dir: Path = Path("data")
@@ -98,6 +113,8 @@ class AppConfig(BaseModel):
     history: HistoryConfig = Field(default_factory=HistoryConfig)
     backtest: BacktestConfig = Field(default_factory=BacktestConfig)
     risk: RiskConfig = Field(default_factory=RiskConfig)
+    notify: NotifyConfig = Field(default_factory=NotifyConfig)
+    ops: OpsConfig = Field(default_factory=OpsConfig)
 
     @property
     def kill_switch_path(self) -> Path:
@@ -111,6 +128,15 @@ class AppConfig(BaseModel):
     def db_path(self) -> Path:
         return self.data_dir / "stockbot.db"
 
+    @property
+    def heartbeat_path(self) -> Path:
+        """운영 루프가 매 주기 갱신한다. Docker HEALTHCHECK 가 수정 시각을 본다."""
+        return self.data_dir / "heartbeat"
+
+    @property
+    def backup_dir(self) -> Path:
+        return self.data_dir / "backup"
+
 
 class Secrets(BaseSettings):
     """`.env` 또는 환경변수에서 읽는 비밀값. 값은 로그에 남기지 않는다."""
@@ -120,6 +146,8 @@ class Secrets(BaseSettings):
     toss_client_id: str = ""
     toss_client_secret: SecretStr = SecretStr("")
     toss_account_seq: int | None = None
+    telegram_bot_token: SecretStr = SecretStr("")
+    telegram_chat_id: int | None = None
 
     @field_validator("toss_client_id", mode="before")
     @classmethod
@@ -127,14 +155,14 @@ class Secrets(BaseSettings):
         # FAQ: 앞뒤 공백·줄바꿈이 섞이면 invalid_client 가 난다.
         return v.strip() if isinstance(v, str) else v
 
-    @field_validator("toss_client_secret", mode="before")
+    @field_validator("toss_client_secret", "telegram_bot_token", mode="before")
     @classmethod
     def _strip_secret(cls, v: object) -> object:
         if isinstance(v, SecretStr):
             v = v.get_secret_value()
         return v.strip() if isinstance(v, str) else v
 
-    @field_validator("toss_account_seq", mode="before")
+    @field_validator("toss_account_seq", "telegram_chat_id", mode="before")
     @classmethod
     def _blank_to_none(cls, v: object) -> object:
         if isinstance(v, str) and not v.strip():

@@ -45,6 +45,11 @@ class LiveBarFeed:
         self.requests = 0
 
     @property
+    def last_bar_ts(self) -> datetime | None:
+        """지금까지 내보낸 가장 최근 완성 봉의 시각 (모든 종목 중)."""
+        return max(self._last.values(), default=None)
+
+    @property
     def poll_interval(self) -> float:
         """다음 poll 까지 초 (분봉 60초, 일봉 5분)."""
         return 300.0 if self.timeframe.is_daily else 60.0

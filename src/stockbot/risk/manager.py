@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, tzinfo
 from decimal import Decimal
 from typing import Protocol
 
@@ -64,6 +64,7 @@ class RiskManager:
     whitelist: Sequence[str]
     currency: str
     orders_today: int = 0
+    tz: tzinfo = KST  # 하루 경계 (미국 종목은 뉴욕 시간)
     _recent: deque[datetime] = field(default_factory=deque)
     _day: date | None = None
 
@@ -74,7 +75,7 @@ class RiskManager:
         self.orders_today += 1
 
     def _roll_day(self, now: datetime) -> None:
-        today = now.astimezone(KST).date()
+        today = now.astimezone(self.tz).date()
         if self._day is None:
             self._day = today
         elif today != self._day:

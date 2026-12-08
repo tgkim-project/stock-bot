@@ -1,0 +1,25 @@
+# 상시 구동: docker compose up -d --build
+# 로그:      docker compose logs -f
+# 정지:      docker compose down        (SIGTERM → 요약·알림을 보내고 종료)
+#
+# 주의
+# - 토스 토큰은 클라이언트당 1개다. 이 컨테이너를 돌리는 동안 다른 곳(PC)에서 봇을 함께 돌리지 말 것.
+# - 토스 Open API 허용 IP 에 이 서버의 IP 를 등록해야 한다.
+# - ./data 는 컨테이너 사용자(uid 1000)가 쓸 수 있어야 한다:  sudo chown -R 1000:1000 data
+services:
+  stockbot:
+    build: .
+    image: stockbot:latest
+    container_name: stockbot
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/app/data            # DB, 토큰 캐시, 킬스위치(KILL), heartbeat, 백업
+      - ./config:/app/config:ro     # 설정·전략 (바꾸면 docker compose restart)
+    command: ["paper", "config/strategies/sma_cross.yaml"]
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"

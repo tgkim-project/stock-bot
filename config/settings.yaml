@@ -53,3 +53,14 @@ risk:
     USD: 70000
   block_warnings: [LIQUIDATION_TRADING, INVESTMENT_WARNING, INVESTMENT_RISK, OVERHEATED, "VI_*"]
   max_consecutive_errors: 5    # 시세 조회 연속 실패 시 킬스위치
+
+# 텔레그램 알림 (토큰·chat_id 는 .env 의 TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID)
+notify:
+  telegram: true     # 토큰과 chat_id 가 있을 때만 실제로 보낸다
+  commands: true     # /status /positions /report /stop /resume 받기 (본인 chat_id 만)
+
+# 장시간 운영
+ops:
+  stale_bar_minutes: 10      # 장중 새 봉이 이만큼(+봉 주기) 없으면 알림
+  cancel_open_on_kill: true  # 킬스위치가 켜지면 미체결 주문 전부 취소
+  backup_keep: 7             # 장 마감 후 data/backup/ 에 DB 백업, 최근 N개 유지 (0 = 안 함)

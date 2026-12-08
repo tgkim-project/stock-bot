@@ -5,17 +5,23 @@
     stockbot bars 005930 --timeframe 5m  저장된 봉 보기
     stockbot backtest config/strategies/sma_cross.yaml   DB 데이터로 전략 백테스트
     stockbot paper config/strategies/sma_cross.yaml      실시간 시세로 페이퍼 트레이딩 (주문 API 호출 없음)
+    stockbot report config/strategies/sma_cross.yaml     일일 결과 기록
+    stockbot telegram                    텔레그램 봇 확인 / chat_id 찾기 / 테스트 메시지
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import logging
+import signal
 import sys
+from collections.abc import Coroutine
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 from stockbot import __version__
 from stockbot.config import ConfigError, load_config, load_secrets
@@ -31,6 +37,15 @@ def setup_logging(level: str) -> None:
     # httpx 의 INFO 로그는 요청마다 찍혀 시끄럽다. 우리 쪽에서 필요한 것만 남긴다.
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+
+async def _until_sigterm(coro: Coroutine[Any, Any, int]) -> int:
+    """SIGTERM(docker stop)을 받으면 Ctrl+C 처럼 정리하고 끝낸다. Windows 에서는 신호 처리기를 못 단다."""
+    task = asyncio.ensure_future(coro)
+    loop = asyncio.get_running_loop()
+    with contextlib.suppress(NotImplementedError, RuntimeError, ValueError):
+        loop.add_signal_handler(signal.SIGTERM, task.cancel)
+    return await task
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -69,6 +84,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_paper.add_argument("--minutes", type=float, default=None, help="이 시간(분) 후 종료 (기본: Ctrl+C 까지)")
     p_paper.add_argument("--cash", type=Decimal, default=None, help="새 페이퍼 계좌 초기 현금 (기본: backtest.initial_cash)")
     p_paper.add_argument("--reset", action="store_true", help="이 전략의 페이퍼 계좌·주문·체결 기록 초기화")
+
+    p_rep = sub.add_parser("report", help="일일 결과 기록 보기 (paper 가 장 마감 때 저장)")
+    p_rep.add_argument("strategy", help="전략 설정 YAML 또는 전략 name")
+    p_rep.add_argument("--days", type=int, default=30, help="최근 며칠 (기본: 30)")
+
+    sub.add_parser("telegram", help="텔레그램 봇 확인, chat_id 찾기, 테스트 메시지")
     return parser
 
 
@@ -116,10 +137,22 @@ def main(argv: list[str] | None = None) -> int:
 
         try:
             return asyncio.run(
-                run_paper(config, secrets, args.strategy, cash=args.cash, minutes=args.minutes, reset=args.reset)
+                _until_sigterm(
+                    run_paper(config, secrets, args.strategy, cash=args.cash, minutes=args.minutes, reset=args.reset)
+                )
             )
         except KeyboardInterrupt:
             return 130
+
+    if args.command == "report":
+        from stockbot.cli_ops import run_report
+
+        return run_report(config, args.strategy, days=args.days)
+
+    if args.command == "telegram":
+        from stockbot.cli_ops import run_telegram
+
+        return asyncio.run(run_telegram(secrets))
 
     print(f"알 수 없는 명령: {args.command}", file=sys.stderr)
     return 2

@@ -2,11 +2,12 @@
 
 토스증권 Open API 기반 주식 자동매매 봇. 설계는 [docs/DESIGN.md](docs/DESIGN.md) 참고.
 
-> 현재 단계: **M4 (실시간·페이퍼)** 완료
+> 현재 단계: **M5 (운영)** 완료
 > - M1: 설정, 토스 API 클라이언트(인증·호출 한도·재시도·조회 API), `stockbot check`
 > - M2: 과거 캔들 증분 수집(SQLite), N분봉 리샘플링, 장 운영 정보
 > - M3: 전략 인터페이스, 예제 전략(이동평균 교차), 백테스트 엔진·성과 지표, `stockbot backtest`
 > - M4: 웹소켓 실시간 시세, 실시간 봉 피드, 페이퍼 브로커, 리스크 규칙·킬스위치, OMS(주문 기록)·잔고 대사, `stockbot paper`
+> - M5: 텔레그램 알림·명령, 킬스위치 자동 취소·해제, 일일 리포트·DB 백업, heartbeat, Docker
 >
 > **실제 주문(토스 주문 생성·정정·취소 API)은 아직 없다.** 페이퍼 트레이딩은 실시간 시세로 가상 체결만 한다 (M6 에서 실거래).
 
@@ -110,9 +111,61 @@ params: {fast: 5, slow: 20, weight: 0.1}
 | 주문 횟수 | 분당 20건, 하루 200건 |
 | 지정가 이탈 | 현재가 ±5% 초과 시 거부 |
 
-**킬스위치**: `data/KILL` 파일이 있으면 모든 신규 주문을 막는다. 직접 만들어도 되고
-(`New-Item data/KILL`), 봇이 주문 결과 불명·잔고 불일치·연속 오류를 감지하면 스스로 만든다.
-해제는 원인을 확인한 뒤 파일을 지우면 된다 (봇은 스스로 지우지 않는다).
+**킬스위치**: `data/KILL` 파일이 있으면 모든 신규 주문을 막는다. 켜는 방법은 셋이다.
+- 직접 파일을 만든다 (`New-Item data/KILL`).
+- 텔레그램으로 `/stop [사유]` 을 보낸다.
+- 봇이 주문 결과 불명, 잔고 불일치, 시세 조회 연속 실패, 브로커 주문 거부 연속 N회를 감지하면 스스로 켠다.
+
+켜지는 순간 미체결 주문을 모두 취소하고 알린다 (`ops.cancel_open_on_kill`).
+해제는 사람만 한다. 원인을 확인한 뒤 텔레그램 `/resume` 을 보내거나 파일을 지운다 (봇은 스스로 지우지 않는다).
+
+## 운영 (알림·리포트·Docker)
+
+### 텔레그램 알림과 명령
+
+1. 텔레그램 `@BotFather` 에게 `/newbot` → 받은 토큰을 `.env` 의 `TELEGRAM_BOT_TOKEN` 에 넣는다.
+2. 만든 봇에게 아무 메시지나 보낸 뒤 `stockbot telegram` 실행 → 표시되는 `TELEGRAM_CHAT_ID` 를 `.env` 에 넣는다.
+3. 다시 `stockbot telegram` → 테스트 메시지가 오면 끝.
+
+```powershell
+.venv\Scripts\stockbot telegram
+```
+
+- 알림: 시작·종료 요약, 신호와 주문 결과, 체결, 킬스위치 작동·해제, 잔고 불일치, 시세 조회 실패·복구,
+  장중 봉 끊김(`ops.stale_bar_minutes`), 일일 리포트.
+- 명령 (`.env` 의 chat_id 에서 온 것만, 5분 넘게 지난 명령은 무시):
+  `/status` 상태, `/positions` 보유, `/report` 오늘 현황, `/stop [사유]` 킬스위치, `/resume` 해제, `/help`.
+- 토큰·chat_id 가 없으면 알림 없이 그대로 동작한다. 텔레그램이 안 돼도 매매 루프는 멈추지 않는다.
+- 한 봇 토큰으로 명령을 받는 프로세스는 하나여야 한다. 봇이 돌고 있을 때 `stockbot telegram` 의 chat_id 찾기는 충돌한다.
+
+### 일일 리포트와 백업
+
+장이 닫히는 순간(국내 정규장 마감, 미국 뉴욕 16:00) 그날의 자산 변화, 실현손익, 비용, 주문·체결 수, 보유 종목을
+DB(`daily_results`)에 저장하고 알린다. 같은 때 `data/backup/stockbot-YYYYMMDD.db` 로 DB 를 백업한다 (최근 `ops.backup_keep` 개).
+
+```powershell
+.venv\Scripts\stockbot report config/strategies/sma_cross.yaml --days 30
+```
+
+- "하루"는 시장 현지 날짜다 (미국 종목은 뉴욕 날짜). 일일 손실 한도와 하루 주문 수도 같은 기준.
+- 시작 자산은 그날 봇이 처음 본 평가자산이다 (장 중간에 켰으면 그 시점부터).
+
+### Docker (상시 구동)
+
+고정 IP 서버(VPS 등)에서 계속 돌릴 때:
+
+```bash
+cp .env.example .env        # 값 채우기
+sudo chown -R 1000:1000 data   # 컨테이너 사용자(uid 1000)가 쓸 수 있게
+docker compose up -d --build
+docker compose logs -f
+```
+
+- 실행 명령은 `docker-compose.yml` 의 `command` (기본: `paper config/strategies/sma_cross.yaml`).
+- `data/` 는 볼륨이라 DB·토큰·킬스위치가 재시작 후에도 남는다. `restart: unless-stopped`.
+- `docker compose down` 은 SIGTERM 을 보내고, 봇은 Ctrl+C 와 같이 요약·알림을 보낸 뒤 끝낸다.
+- 봇이 매 주기 `data/heartbeat` 를 갱신하고, 15분 넘게 멈추면 HEALTHCHECK 가 unhealthy 로 표시한다.
+- 서버 IP 를 토스 **허용 IP** 에 등록해야 한다. PC 와 서버에서 **동시에 돌리지 말 것** (토큰이 서로를 무효화).
 
 ## 테스트
 

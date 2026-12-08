@@ -162,3 +162,108 @@ async def test_paper_rejects_mixed_markets(app_config, secrets, tmp_path):
     lines: list[str] = []
     assert await run_paper(app_config, secrets, p, out=lines.append) == 2
     assert "한 시장" in lines[0]
+
+
+# ── M5 운영: 알림·명령·장 마감 리포트·봉 끊김 ─────────────────
+class RecordingNotifier:
+    """알림을 모으고, 정해진 (가짜) 시각에 텔레그램 명령을 흉내 낸다."""
+
+    def __init__(self, clock, script=()):
+        self.handler = None
+        self.clock = clock
+        self.script = list(script)
+        self.texts: list[str] = []
+        self._task = None
+        self._done = False
+
+    def notify(self, text):
+        self.texts.append(text)
+
+    def start(self):
+        if self.script:
+            self._task = asyncio.create_task(self._play())
+
+    async def _play(self):
+        for at, name, args in self.script:
+            while self.clock() < at:
+                if self._done:
+                    return
+                await asyncio.sleep(0)
+            reply = await self.handler(name, args)
+            if reply:
+                self.texts.append(reply)
+
+    async def aclose(self):
+        self._done = True
+        if self._task is not None:
+            await self._task
+
+    def find(self, fragment):
+        return [t for t in self.texts if fragment in t]
+
+
+async def test_paper_telegram_commands_and_kill_switch(app_config, secrets, api, tmp_path):
+    clock = Clock()
+    at = lambda m, s=0: START + timedelta(minutes=m, seconds=s)  # noqa: E731
+    n = RecordingNotifier(clock, [
+        (at(0, 30), "status", ""),
+        (at(0, 40), "stop", "점검"),
+        (at(3, 30), "resume", ""),
+        (at(3, 40), "positions", ""),
+        (at(3, 45), "report", ""),
+        (at(3, 50), "nope", ""),
+    ])
+    code, out, _ = await _run(app_config, secrets, api, tmp_path, clock, minutes=4, notifier=n)
+    assert code == 0, out
+    assert n.texts[0].startswith("페이퍼 시작: pt")
+    [status] = n.find("[상태] pt 페이퍼")
+    assert "킬스위치 꺼짐" in status and "장 열림" in status
+    [tripped] = n.find("킬스위치 작동: ")
+    assert "텔레그램 /stop: 점검" in tripped
+    assert "주문 안 함: 킬스위치" in out and n.find("주문 안 함: 킬스위치")  # 골든크로스 신호가 막혔다
+    assert "[체결]" not in out
+    assert n.find("킬스위치 해제 (/resume)") and not app_config.kill_switch_path.exists()
+    assert n.find("보유 종목 없음")
+    assert n.find("[오늘 현황] pt 2026-12-07 (paper)")  # 미국 종목 → 뉴욕 날짜
+    assert n.find("모르는 명령: /nope")
+    assert n.texts[-1].startswith("페이퍼 종료")
+
+
+async def test_paper_market_close_writes_daily_report_and_backup(app_config, secrets, api, tmp_path):
+    clock = Clock()
+    clock.t = datetime(2026, 12, 8, 5, 57, 3, tzinfo=KST)  # 뉴욕 12-07 15:57 → 16:00 에 장 마감
+    n = RecordingNotifier(clock)
+    code, out, _ = await _run(app_config, secrets, api, tmp_path, clock, minutes=6, notifier=n)
+    assert code == 0, out
+    [report] = n.find("[일일 리포트] pt 2026-12-07 (paper)")  # 마감 후 주기가 더 돌아도 한 번만
+    assert "자산 10,000.00 USD" in report
+    conn = connect(app_config.db_path)
+    [row] = OrderStore(conn).load_daily("paper", "pt")
+    conn.close()
+    assert row.day.isoformat() == "2026-12-07" and row.end_equity == Decimal(10_000)
+    assert (app_config.backup_dir / "stockbot-20261207.db").exists()
+    beat = app_config.heartbeat_path.read_text(encoding="utf-8").strip()
+    assert datetime.fromisoformat(beat) >= clock.t - timedelta(minutes=1)
+
+
+async def test_paper_alerts_once_when_bars_stop(app_config, secrets, api, tmp_path):
+    app_config.ops.stale_bar_minutes = 2
+    clock = Clock()
+    frozen = Clock()
+    frozen.t = START + timedelta(minutes=1)  # 이후로 새 1분봉이 안 나온다
+    api.get("/api/v1/candles").mock(side_effect=candles_route(lambda: min(clock(), frozen())))
+    n = RecordingNotifier(clock)
+    lines: list[str] = []
+    api.get("/api/v1/stocks").respond(json=load_fixture("stocks"))
+    api.get("/api/v1/stocks/AAPL/warnings").respond(json={"result": []})
+
+    async def connector(url, headers):
+        return FakeConn()
+
+    code = await run_paper(
+        app_config, secrets, strategy_file(tmp_path), out=lines.append, ws_connector=connector,
+        clock=clock, sleep=clock.sleep, minutes=7, notifier=n,
+    )
+    assert code == 0, lines
+    [alert] = n.find("새 봉이 없습니다")
+    assert "마지막 봉 12-08 00:32" in alert

@@ -5,7 +5,7 @@ submit 흐름:
      (토스는 반대 방향 미체결이 있으면 409 opposite-pending-order-exists. 같은 방향은 새 목표로 교체).
   2. 리스크 검사. 걸리면 주문하지 않는다.
   3. DB 에 먼저 기록 (write-ahead, 상태 NEW).
-  4. 브로커 전송 → PENDING. 거부면 REJECTED. 결과를 모르면 UNKNOWN + 킬스위치.
+  4. 브로커 전송 → PENDING. 거부면 REJECTED (연속 N회면 킬스위치). 결과를 모르면 UNKNOWN + 킬스위치.
 
 체결은 브로커 이벤트(on_update)로만 반영한다: 주문 기록 → 체결 기록 → 장부(ledger) → 전략 on_fill.
 clientOrderId = {전략}-{YYMMDDHHMMSS}-{seq} (≤36자, 토스 멱등키 규칙 [A-Za-z0-9_-]).
@@ -47,6 +47,7 @@ class OrderManager:
         clock: Callable[[], datetime] = now_utc,
         cancel_timeout: float = 10.0,
         on_fill: FillCallback | None = None,
+        max_consecutive_errors: int | None = None,
     ) -> None:
         self.strategy = strategy
         self.broker = broker
@@ -62,6 +63,8 @@ class OrderManager:
         self._seq = 0
         self.last_rejection: str | None = None
         self.submitted = 0
+        self.max_consecutive_errors = max_consecutive_errors
+        self.consecutive_errors = 0  # 브로커가 거부한 주문이 연속 몇 건인지
         broker.set_listener(self.on_update)
 
     # ── 조회 ──────────────────────────────────────────────
@@ -142,6 +145,10 @@ class OrderManager:
             self._finish(o)
             self.last_rejection = str(e)
             log.warning("주문 거부 (브로커): %s - %s", o.client_order_id, e)
+            self.consecutive_errors += 1
+            limit = self.max_consecutive_errors
+            if limit is not None and self.consecutive_errors >= limit and not self.kill.active:
+                self.kill.trip(f"브로커 주문 거부 {self.consecutive_errors}회 연속 (마지막: {e})")
             return o
         except Exception as e:  # 결과를 알 수 없다 → 멈춘다
             o.status = "UNKNOWN"
@@ -150,6 +157,7 @@ class OrderManager:
             self.store.update(o)
             self.kill.trip(f"주문 전송 결과 불명 {o.client_order_id}: {o.error}")
             return o
+        self.consecutive_errors = 0
         if o.broker_order_id is None:
             o.broker_order_id = boid
         if o.status == "NEW":

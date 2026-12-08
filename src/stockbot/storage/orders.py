@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from stockbot.clock import KST
@@ -34,6 +34,25 @@ def _s(v: Decimal | None) -> str | None:
 
 
 @dataclass(frozen=True)
+class DailyResult:
+    broker: str
+    strategy: str
+    day: date
+    currency: str
+    start_equity: Decimal | None
+    end_equity: Decimal
+    cash: Decimal
+    realized_pnl: Decimal
+    fees: Decimal
+    orders: int
+    fills: int
+
+    @property
+    def change(self) -> Decimal | None:
+        return None if self.start_equity is None else self.end_equity - self.start_equity
+
+
+@dataclass(frozen=True)
 class PaperAccount:
     name: str
     currency: str
@@ -50,6 +69,10 @@ _ORDER_COLS = (
 class OrderStore:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn = conn
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        return self._conn
 
     # ── 주문 ──────────────────────────────────────────────
     def insert(self, o: ManagedOrder) -> None:
@@ -130,6 +153,31 @@ class OrderStore:
             for sym, side, q, p, ts, c, t, cid in rows
         ]
 
+    # ── 일일 결과 ─────────────────────────────────────────
+    def save_daily(self, r: DailyResult, now: datetime) -> None:
+        with self._conn:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO daily_results (broker, strategy, day, currency, start_equity, end_equity, "
+                "cash, realized_pnl, fees, orders, fills, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    r.broker, r.strategy, r.day.isoformat(), r.currency, _s(r.start_equity), str(r.end_equity),
+                    str(r.cash), str(r.realized_pnl), str(r.fees), r.orders, r.fills, _epoch(now),
+                ),
+            )
+
+    def load_daily(self, broker: str, strategy: str, limit: int = 30) -> list[DailyResult]:
+        """최근 limit 일 (오래된 날짜부터)."""
+        rows = self._conn.execute(
+            "SELECT broker, strategy, day, currency, start_equity, end_equity, cash, realized_pnl, fees, orders, fills "
+            "FROM daily_results WHERE broker=? AND strategy=? ORDER BY day DESC LIMIT ?",
+            (broker, strategy, limit),
+        ).fetchall()
+        return [
+            DailyResult(b, st, date.fromisoformat(d), cur, _dec(se), Decimal(ee), Decimal(c), Decimal(rp),
+                        Decimal(fe), o, f)
+            for b, st, d, cur, se, ee, c, rp, fe, o, f in reversed(rows)
+        ]
+
     # ── 페이퍼 계좌 ───────────────────────────────────────
     def paper_account(self, name: str) -> PaperAccount | None:
         r = self._conn.execute(
@@ -151,3 +199,4 @@ class OrderStore:
             self._conn.execute("DELETE FROM fills WHERE broker='paper' AND strategy=?", (name,))
             self._conn.execute("DELETE FROM orders WHERE broker='paper' AND strategy=?", (name,))
             self._conn.execute("DELETE FROM paper_accounts WHERE name=?", (name,))
+            self._conn.execute("DELETE FROM daily_results WHERE broker='paper' AND strategy=?", (name,))

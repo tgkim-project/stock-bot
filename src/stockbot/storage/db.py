@@ -76,6 +76,24 @@ MIGRATIONS: list[str] = [
         created_at    INTEGER NOT NULL
     );
     """,
+    # v3: 일일 결과 (장 마감 후 리포트)
+    """
+    CREATE TABLE daily_results (
+        broker        TEXT    NOT NULL,        -- 'paper' | 'toss'
+        strategy      TEXT    NOT NULL,
+        day           TEXT    NOT NULL,        -- 시장 현지 날짜 YYYY-MM-DD
+        currency      TEXT    NOT NULL,
+        start_equity  TEXT,                    -- 그날 첫 주기의 평가자산 (중간에 켰으면 그 시점)
+        end_equity    TEXT    NOT NULL,
+        cash          TEXT    NOT NULL,
+        realized_pnl  TEXT    NOT NULL,
+        fees          TEXT    NOT NULL,
+        orders        INTEGER NOT NULL,
+        fills         INTEGER NOT NULL,
+        created_at    INTEGER NOT NULL,
+        PRIMARY KEY (broker, strategy, day)
+    );
+    """,
 ]
 
 
@@ -87,6 +105,23 @@ def migrate(conn: sqlite3.Connection) -> int:
     for version, sql in enumerate(MIGRATIONS[current:], start=current + 1):
         conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {version};\nCOMMIT;")
     return conn.execute("PRAGMA user_version").fetchone()[0]
+
+
+def backup(conn: sqlite3.Connection, dest_dir: Path, name: str, *, keep: int) -> Path | None:
+    """온라인 백업 (sqlite backup API). dest_dir/stockbot-{name}.db 로 쓰고 최근 keep 개만 남긴다."""
+    if keep <= 0:
+        return None
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / f"stockbot-{name}.db"
+    target = sqlite3.connect(str(dest))
+    try:
+        conn.backup(target)
+    finally:
+        target.close()
+    old = sorted(dest_dir.glob("stockbot-*.db"), key=lambda p: p.name)
+    for p in old[: max(0, len(old) - keep)]:
+        p.unlink(missing_ok=True)
+    return dest
 
 
 def connect(path: Path | str) -> sqlite3.Connection:

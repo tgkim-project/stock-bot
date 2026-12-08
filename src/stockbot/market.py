@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, time, tzinfo
+from datetime import date, datetime, time, tzinfo
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -32,6 +32,11 @@ def currency_of(symbol: str) -> str:
 
 def market_tz(symbol: str) -> tzinfo:
     return KST if market_of(symbol) == "kr" else NEW_YORK
+
+
+def market_date(symbol: str, now: datetime) -> date:
+    """그 시장의 현지 날짜 (미국 종목은 뉴욕 날짜). 일일 손실·주문 수·일일 리포트의 '하루' 기준."""
+    return now.astimezone(market_tz(symbol)).date()
 
 
 def bar_is_final(symbol: str, interval: str, ts: datetime, now: datetime) -> bool:
