@@ -6,6 +6,8 @@
 - daily_series: 일별 시계열 원본 JSON (종목 투자자별 매매동향·프로그램매매, 시장 투자자별 매매대금).
   당일 기록은 저녁까지 잠정치라 다음 수집 때 덮어쓴다. 해석은 모델 쪽에서 한다.
 - ranking_snapshots: 랭킹 스냅숏 (집계 시각별).
+- listed_stocks: 상장 종목 목록 (v2). 날짜별 거래대금 순위의 후보 (data/universe.py).
+  종목 일봉도 bars 에 같이 둔다 (interval='1d').
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from stockbot.storage.db import MIGRATIONS as TRADING_MIGRATIONS
-from stockbot.toss.models import RankingPage
+from stockbot.toss.models import ListedStock, RankingPage
 
 MARKET_MIGRATIONS: list[str] = [
     # v1: 지수 봉(거래 DB v1 과 같은 표) + 일별 시계열 + 랭킹
@@ -48,7 +50,18 @@ MARKET_MIGRATIONS: list[str] = [
         trading_amount TEXT    NOT NULL,
         PRIMARY KEY (type, duration, ranked_at, rank)
     ) WITHOUT ROWID;
+    """,
+    # v2: 상장 종목 목록
     """
+    CREATE TABLE listed_stocks (
+        symbol        TEXT    PRIMARY KEY,
+        market        TEXT    NOT NULL,      -- KOSPI | KOSDAQ ...
+        name          TEXT    NOT NULL,
+        security_type TEXT    NOT NULL,      -- STOCK, ETF, REIT ...
+        is_common     INTEGER NOT NULL,      -- 1 = 보통주
+        updated_at    INTEGER NOT NULL       -- epoch 초
+    ) WITHOUT ROWID;
+    """,
 ]
 
 DAILY_KINDS = ("stock_investor", "program", "market_investor")
@@ -133,6 +146,27 @@ class MarketStore:
         return self._conn.execute(
             "SELECT COUNT(*) FROM daily_series WHERE kind = ? AND key = ?", (kind, key)
         ).fetchone()[0]
+
+    # ---- 상장 목록 -----------------------------------------------------------
+
+    def save_listed(self, market: str, items: Iterable[ListedStock], at: datetime) -> int:
+        """그 마켓 목록을 통째로 바꾼다 (상장폐지 종목은 빠진다)."""
+        rows = [(i.symbol, market, i.name, i.security_type, int(i.is_common_share), int(at.timestamp()))
+                for i in items]
+        with self._conn:
+            self._conn.execute("DELETE FROM listed_stocks WHERE market = ?", (market,))
+            self._conn.executemany(
+                "INSERT OR REPLACE INTO listed_stocks (symbol, market, name, security_type, is_common, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                rows,
+            )
+        return len(rows)
+
+    def listed(self, market: str | None = None) -> list[str]:
+        sql, args = "SELECT symbol FROM listed_stocks", ()
+        if market is not None:
+            sql, args = sql + " WHERE market = ?", (market,)
+        return [r[0] for r in self._conn.execute(sql + " ORDER BY symbol", args)]
 
     # ---- 랭킹 ---------------------------------------------------------------
 

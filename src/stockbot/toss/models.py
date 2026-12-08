@@ -144,6 +144,16 @@ class KoreanMarketDetail(ApiModel):
     nxt_trading_suspended: bool | None = None
 
 
+class ListedStock(ApiModel):
+    """GET /api/v1/stocks/all 한 줄 (마켓별 상장 종목 목록)."""
+
+    symbol: str
+    name: str
+    security_type: str
+    is_common_share: bool
+    isin_code: str | None = None
+
+
 class StockInfo(ApiModel):
     symbol: str
     name: str

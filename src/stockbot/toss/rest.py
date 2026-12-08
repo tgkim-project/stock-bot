@@ -33,6 +33,7 @@ from stockbot.toss.models import (
     Price,
     PriceLimits,
     RankingPage,
+    ListedStock,
     StockInfo,
     StockWarning,
 )
@@ -43,6 +44,7 @@ MAX_SYMBOLS = 200
 MAX_CANDLES = 200
 MAX_DAILY_RECORDS = 100
 INDEX_SYMBOLS = ("KOSPI", "KOSDAQ")
+LISTING_MARKETS = ("KOSPI", "KOSDAQ", "NYSE", "NASDAQ", "AMEX", "KR_ETC", "US_ETC")
 RANKING_TYPES = (
     "MARKET_TRADING_AMOUNT", "MARKET_TRADING_VOLUME", "TOP_GAINERS", "TOP_LOSERS",
     "TOSS_SECURITIES_TRADING_AMOUNT", "TOSS_SECURITIES_TRADING_VOLUME",
@@ -53,6 +55,7 @@ _accounts = TypeAdapter(list[Account])
 _commissions = TypeAdapter(list[Commission])
 _prices = TypeAdapter(list[Price])
 _stocks = TypeAdapter(list[StockInfo])
+_listed = TypeAdapter(list[ListedStock])
 _warnings = TypeAdapter(list[StockWarning])
 
 
@@ -131,6 +134,27 @@ class TossRestClient:
             "/api/v1/stocks", group="STOCK", params={"symbols": _join_symbols(symbols)}
         )
         return _stocks.validate_python(data)
+
+    async def stocks_all(
+        self,
+        market: str,
+        *,
+        status: str = "ACTIVE",
+        security_type: str | None = None,
+        common_share: bool | None = None,
+    ) -> list[ListedStock]:
+        """마켓 전체 상장 종목 목록 (한 번에 다 옴, 하루 1회면 충분)."""
+        if market not in LISTING_MARKETS:
+            raise ValueError(f"마켓은 {LISTING_MARKETS} 중 하나")
+        if status not in ("SCHEDULED", "ACTIVE", "DELISTED"):
+            raise ValueError("status 는 SCHEDULED, ACTIVE, DELISTED 중 하나")
+        params: dict[str, str] = {"market": market, "status": status}
+        if security_type is not None:
+            params["securityType"] = security_type
+        if common_share is not None:
+            params["commonShare"] = "true" if common_share else "false"
+        data = await self._http.get("/api/v1/stocks/all", group="STOCK_ALL", params=params)
+        return _listed.validate_python(data)
 
     async def stock_warnings(self, symbol: str) -> list[StockWarning]:
         path = f"/api/v1/stocks/{quote(_check_symbol(symbol), safe='')}/warnings"

@@ -1,8 +1,8 @@
 """모델 학습용 시장 데이터 수집 (M7, 조회 API 만). → data/market.db
 
 - 지수 봉 (KOSPI·KOSDAQ 1분봉·일봉): 종목 캔들 수집기(CandleSyncer)를 그대로 쓰고 응답만 바꿔 끼운다.
-  지수 캔들 timestamp 는 '봉 시작 시각'이라 1분봉은 +1분 해서 종목 봉과 같은 '종료 시각'으로 맞춘다.
-  (문서 기준. 실데이터로 첫 수집 때 09:01 봉이 첫 봉인지 확인할 것)
+  지수 1분봉 timestamp 는 종목 봉과 같은 '봉 종료 시각'이다 (09:01 ~ 15:30, 하루 390개).
+  문서에는 '시작 시각'으로 되어 있었지만 2026-12-08 실수집에서 첫 봉이 09:01, 마지막 봉이 15:30 으로 확인됨.
 - 일별 시계열 (종목 투자자별·프로그램매매, 시장 투자자별): 최신부터 과거로 받아 덮어쓴다.
   이미 받은 구간이 있으면 마지막 날짜에서 overlap_days 만큼만 겹쳐 다시 받는다 (잠정치 → 확정치 갱신).
 - 랭킹: 호출 시점 스냅숏을 쌓는다.
@@ -23,9 +23,6 @@ from stockbot.toss.rest import MAX_CANDLES, TossRestClient
 
 log = logging.getLogger(__name__)
 
-INDEX_MINUTE_SHIFT = timedelta(minutes=1)
-
-
 class IndexCandleSyncer(CandleSyncer):
     """지수 봉 증분 수집. 저장소는 market.db 의 BarStore."""
 
@@ -37,10 +34,9 @@ class IndexCandleSyncer(CandleSyncer):
     async def _page(self, symbol, interval, before, report) -> CandlePage:  # type: ignore[override]
         report.requests += 1
         page = await self._rest.index_candles(symbol, interval, count=MAX_CANDLES, before=before)
-        shift = INDEX_MINUTE_SHIFT if interval == "1m" else timedelta(0)
         candles = [
             Candle(
-                timestamp=c.timestamp + shift, open_price=c.open_price, high_price=c.high_price,
+                timestamp=c.timestamp, open_price=c.open_price, high_price=c.high_price,
                 low_price=c.low_price, close_price=c.close_price, volume=c.volume, currency="KRW",
             )
             for c in page.candles

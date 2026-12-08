@@ -63,6 +63,18 @@ copy .env.example .env   # 값 채우기
 - 지수 KOSPI·KOSDAQ 일봉·1분봉, 시장 투자자별 매매대금, 랭킹(거래대금·상승·하락) → `data/market.db`
 - 대상 종목(`--symbols` + 거래대금 상위 `--top`, 투자 유의 제외)의 투자자별 매매동향·프로그램매매 → `data/market.db`
 - `--candles`: 대상 종목 1분봉 → `data/market.db` (양이 많아 매일 백업되는 거래 DB 와 분리)
+- `--listed-daily`: KOSPI·KOSDAQ 보통 주식 목록과 전 종목 일봉 → `data/market.db`
+- `--pit-top N`: 날짜별 거래대금 상위 N 에 한 번이라도 든 종목도 대상. 순위는 그날 아침에 알 수 있던 값
+  (직전 5거래일 평균 거래대금, `stockbot/data/universe.py`)이라 '오늘 잘나가는 종목만 과거로 보는' 편향이 없다.
+  자주 든 종목부터 받는다.
+- `--deadline HH:MM`: 이 시각(KST)이 지나면 다음 종목을 시작하지 않는다. 받다 만 과거치는 다음 실행이 이어 받는다.
+- `--concurrency N`: 종목 일봉·종목별 수집을 N 종목씩 동시에 한다 (1~8, 기본 1). 요청을 하나씩 보내면 응답 대기 때문에
+  분봉 한도(초당 14회)의 절반도 못 쓴다. 한도는 앱 키 단위라 다른 봇이 장중일 때는 1 로 둔다.
+
+```powershell
+.venv\Scripts\python.exe -m stockbot.main sync-market --listed-daily --pit-top 200 --since 2022-11-23 --candles --deadline 22:20 --concurrency 3
+```
+
 - 조회 API 만 쓴다. 다른 봇이 돌고 있을 때는 토큰 캐시(`data/token.json`)가 살아 있을 때만 실행 (클라이언트당 토큰 1개).
 - 모델 자체는 별도 private 저장소(stock-bot-model)에 있고 전략 플러그인으로 연결한다.
 

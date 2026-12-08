@@ -19,7 +19,7 @@ import logging
 import signal
 import sys
 from collections.abc import Coroutine
-from datetime import date
+from datetime import date, time
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -73,6 +73,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_mkt.add_argument("--top", type=int, default=0, help="거래대금 상위 N 종목도 대상에 넣기 (투자 유의 제외, 0~100)")
     p_mkt.add_argument("--since", type=date.fromisoformat, default=None, help="YYYY-MM-DD 이후 (기본: 설정의 history 기간)")
     p_mkt.add_argument("--candles", action="store_true", help="대상 종목 1분봉도 받기 (→ data/market.db)")
+    p_mkt.add_argument("--listed-daily", action="store_true", help="KOSPI·KOSDAQ 보통 주식 목록과 전 종목 일봉 받기")
+    p_mkt.add_argument("--pit-top", type=int, default=0,
+                       help="날짜별(그날 아침 기준) 거래대금 상위 N 에 한 번이라도 든 종목도 대상 (0~1000)")
+    p_mkt.add_argument("--deadline", type=time.fromisoformat, default=None,
+                       help="HH:MM (KST) 이 지나면 다음 종목을 시작하지 않음")
+    p_mkt.add_argument("--concurrency", type=int, default=1,
+                       help="종목 일봉·종목별 수집을 N 종목씩 동시에 (1~8, 기본 1). 다른 봇이 장중일 땐 1")
 
     p_bars = sub.add_parser("bars", help="DB 에 저장된 봉 보기 (분봉은 1분봉을 리샘플링)")
     p_bars.add_argument("symbol")
@@ -141,7 +148,9 @@ def main(argv: list[str] | None = None) -> int:
 
         return asyncio.run(
             run_sync_market(
-                config, secrets, symbols=args.symbols, top=args.top, since=args.since, candles=args.candles
+                config, secrets, symbols=args.symbols, top=args.top, since=args.since, candles=args.candles,
+                listed_daily=args.listed_daily, pit_top=args.pit_top, deadline=args.deadline,
+                concurrency=args.concurrency,
             )
         )
 
