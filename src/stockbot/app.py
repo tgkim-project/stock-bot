@@ -15,6 +15,9 @@
   - 장이 닫히는 순간 일일 리포트(DB daily_results 저장 + 알림)와 DB 백업.
   - 매 주기 data/heartbeat 갱신 (Docker HEALTHCHECK).
 
+당일 청산 (M7, 전략 YAML intraday.flatten): 마감 entry_cutoff_minutes 전부터 신규 매수 안 함,
+flatten_minutes 전부터 미체결 매수 취소 + 보유 전량 매도 (2분 넘게 안 팔리면 새 가격으로 다시).
+
 **토스 주문 API 는 호출하지 않는다.** 조회 API 와 시세(웹소켓)만 쓴다.
 페이퍼 계좌(초기 현금·체결 기록)는 DB 에 남아 다음 실행에서 이어진다. --reset 으로 초기화.
 """
@@ -203,6 +206,7 @@ class PaperRunner:
         self._open_since: datetime | None = None
         self._stale_alerted = False
         self._report_day: date | None = None
+        self._flatten_day: date | None = None
 
     # ── 실거래가 바꾸는 부분 ──────────────────────────────
     def _make_broker(
@@ -290,6 +294,9 @@ class PaperRunner:
         )
         if req is None:
             return
+        if req.side == "BUY" and await self._intraday_phase(self._clock()) != "normal":
+            self.say(f"[신호] {sig.symbol} {sig.reason} → 장 마감이 가까워 신규 매수 안 함 (당일 청산)", alert=False)
+            return
         req = await self.prepare_order(req, price)
         if req is None:
             return
@@ -317,6 +324,50 @@ class PaperRunner:
                 f"자산 {_money(self.ctx.equity, self.currency)} 현금 {_money(self.broker_pf.cash, self.currency)} "
                 f"보유 {qty.normalize():f}"
             )
+
+    # ── 당일 청산 ─────────────────────────────────────────
+    async def _intraday_phase(self, now: datetime) -> str:
+        spec = self.strategy.intraday
+        if not spec.flatten:
+            return "normal"
+        return spec.phase(now, await self.session.regular_close(self.symbols[0], now))
+
+    async def flatten_if_due(self, now: datetime) -> None:
+        """청산 구간이면 미체결 매수를 취소하고 보유 전량을 판다."""
+        if await self._intraday_phase(now) != "flatten" or not await self._any_open(now):
+            return
+        today = market_date(self.symbols[0], now)
+        if self._flatten_day != today:
+            self._flatten_day = today
+            self.say(
+                f"[당일 청산] 장 마감 {self.strategy.intraday.flatten_minutes}분 전 → 신규 매수 중단, 보유 전량 매도"
+            )
+        for o in list(self.oms.open.values()):
+            if o.side == "BUY":
+                await self.oms.cancel(o)
+        for sym in self.symbols:
+            qty = self.broker_pf.position_qty(sym)
+            if qty <= 0:
+                continue
+            selling = [o for o in self.oms.open_orders(sym) if o.side == "SELL"]
+            if selling and all(now - o.created_at < timedelta(minutes=2) for o in selling):
+                continue  # 방금 낸 청산 주문이 아직 체결 대기 중
+            price = self.ctx.prices.get(sym)
+            if price is None:
+                self.say(f"[당일 청산] {sym} 현재가가 없어 매도 못 함")
+                continue
+            req: OrderRequest | None = OrderRequest(sym, "SELL", qty, reason="당일 청산", liquidation=True)
+            assert req is not None
+            req = await self.prepare_order(req, price)
+            if req is None:
+                continue
+            o = await self.oms.submit(req, self.snapshot())
+            head = f"[당일 청산] {sym} SELL {req.quantity.normalize():f}주"
+            if o is None:
+                self.say(f"{head} 주문 안 함: {self.oms.last_rejection}")
+            else:
+                self.say(f"{head} 주문 {o.client_order_id} ({o.status}{' - ' + o.error if o.error else ''})")
+        await self._check_kill()
 
     # ── 운영 점검 ─────────────────────────────────────────
     async def _check_kill(self) -> None:
@@ -538,6 +589,7 @@ class PaperRunner:
             self.day = today
             self.day_start_equity = self.ctx.equity
         await self.on_bars(bars)
+        await self.flatten_if_due(now)
         try:
             await self._sync_orders()
             report = await self.reconciler.run()

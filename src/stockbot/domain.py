@@ -55,10 +55,13 @@ class OrderRequest:
     order_type: OrderType = "MARKET"
     limit_price: Decimal | None = None
     reason: str = ""
+    liquidation: bool = False  # 당일 청산 매도 (하루 주문 수 한도에서 제외)
 
     def __post_init__(self) -> None:
         if self.quantity <= 0:
             raise ValueError(f"주문 수량은 양수여야 합니다: {self.quantity}")
+        if self.liquidation and self.side != "SELL":
+            raise ValueError("청산 주문은 매도만 가능합니다")
         if self.order_type == "LIMIT" and (self.limit_price is None or self.limit_price <= 0):
             raise ValueError("LIMIT 주문에는 양수 limit_price 가 필요합니다")
 

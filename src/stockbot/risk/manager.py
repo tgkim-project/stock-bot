@@ -2,6 +2,7 @@
 
 순서: 킬스위치 → 허용 종목 → 장 시간 → 종목 상태 → 주문 횟수 → 현재가 → 지정가 이탈 → 금액·비중·일일 손실.
 매도(포지션 축소)는 금액·비중·일일 손실 규칙에서 제외한다 (위험을 줄이는 방향이므로).
+당일 청산 매도(liquidation)는 하루 주문 수 한도에서도 제외한다 (한도 때문에 밤새 들고 가지 않게).
 """
 
 from __future__ import annotations
@@ -99,7 +100,7 @@ class RiskManager:
         self._roll_day(acct.now)
         if len(self._recent) >= cfg.max_orders_per_minute:
             return RiskDecision(False, f"분당 주문 한도({cfg.max_orders_per_minute}건) 도달")
-        if self.orders_today >= cfg.max_orders_per_day:
+        if self.orders_today >= cfg.max_orders_per_day and not req.liquidation:
             return RiskDecision(False, f"일 주문 한도({cfg.max_orders_per_day}건) 도달")
 
         price = acct.prices.get(req.symbol)

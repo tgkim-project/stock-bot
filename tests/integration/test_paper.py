@@ -57,7 +57,7 @@ class FakeConn:
         await self.q.put(None)
 
 
-def candles_route(clock: Clock):
+def candles_route(clock: Clock, cross: datetime = CROSS):
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.params["interval"] == "1m"
         now = clock()
@@ -65,7 +65,7 @@ def candles_route(clock: Clock):
         out = []
         ts = end
         for _ in range(int(request.url.params["count"])):
-            price = "110" if ts >= CROSS else "100"
+            price = "110" if ts >= cross else "100"
             out.append({"timestamp": ts.isoformat(), "openPrice": price, "highPrice": price, "lowPrice": price,
                         "closePrice": price, "volume": "10", "currency": "USD"})
             ts -= timedelta(minutes=1)
@@ -74,19 +74,20 @@ def candles_route(clock: Clock):
     return handler
 
 
-def strategy_file(tmp_path):
+def strategy_file(tmp_path, extra: str = ""):
     p = tmp_path / "s.yaml"
     p.write_text(
-        'name: pt\nstrategy: sma_cross\ntimeframe: 1m\nsymbols: ["AAPL"]\nparams: {fast: 2, slow: 3, weight: 0.1}\n',
+        'name: pt\nstrategy: sma_cross\ntimeframe: 1m\nsymbols: ["AAPL"]\nparams: {fast: 2, slow: 3, weight: 0.1}\n'
+        + extra,
         "utf-8",
     )
     return p
 
 
-async def _run(app_config, secrets, api, tmp_path, clock, **kw):
+async def _run(app_config, secrets, api, tmp_path, clock, *, extra="", cross=CROSS, **kw):
     api.get("/api/v1/stocks").respond(json=load_fixture("stocks"))
     api.get("/api/v1/stocks/AAPL/warnings").respond(json={"result": []})
-    api.get("/api/v1/candles").mock(side_effect=candles_route(clock))
+    api.get("/api/v1/candles").mock(side_effect=candles_route(clock, cross))
     conns: list[FakeConn] = []
 
     async def connector(url, headers):
@@ -97,7 +98,7 @@ async def _run(app_config, secrets, api, tmp_path, clock, **kw):
 
     lines: list[str] = []
     code = await run_paper(
-        app_config, secrets, strategy_file(tmp_path), out=lines.append, ws_connector=connector,
+        app_config, secrets, strategy_file(tmp_path, extra), out=lines.append, ws_connector=connector,
         clock=clock, sleep=clock.sleep, **kw,
     )
     return code, "\n".join(lines), conns
@@ -267,3 +268,33 @@ async def test_paper_alerts_once_when_bars_stop(app_config, secrets, api, tmp_pa
     assert code == 0, lines
     [alert] = n.find("새 봉이 없습니다")
     assert "마지막 봉 12-08 00:32" in alert
+
+
+# ── 당일 청산 ──────────────────────────────────────────
+FLATTEN = "intraday: {flatten: true}\n"  # 마감 30분 전 매수 금지, 20분 전 청산
+NY_1530 = datetime(2026, 12, 9, 5, 30, 3, tzinfo=KST)  # 뉴욕 12-08(화) 15:30 → 마감 30분 전
+
+
+async def test_paper_blocks_new_buys_near_close(app_config, secrets, api, tmp_path):
+    clock = Clock()
+    clock.t = NY_1530
+    code, out, _ = await _run(
+        app_config, secrets, api, tmp_path, clock, minutes=4, extra=FLATTEN, cross=NY_1530 + timedelta(minutes=2),
+    )
+    assert code == 0, out
+    assert "골든크로스" in out and "장 마감이 가까워 신규 매수 안 함" in out
+    assert "[체결]" not in out
+
+
+async def test_paper_flattens_position_before_close(app_config, secrets, api, tmp_path):
+    clock = Clock()
+    code, out, _ = await _run(app_config, secrets, api, tmp_path, clock, minutes=4, extra=FLATTEN)
+    assert code == 0 and "보유 AAPL 9주" in out, out  # 장중 매수
+
+    clock2 = Clock()
+    clock2.t = NY_1530 + timedelta(minutes=15)  # 마감 15분 전 → 청산 구간
+    code, out, _ = await _run(app_config, secrets, api, tmp_path, clock2, minutes=3, extra=FLATTEN)
+    assert code == 0, out
+    assert out.count("[당일 청산] 장 마감 20분 전") == 1
+    assert "[당일 청산] AAPL SELL 9주 주문" in out and "SELL AAPL 9주" in out
+    assert "보유 AAPL" not in out.split("페이퍼 종료")[-1]

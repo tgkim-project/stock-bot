@@ -10,3 +10,5 @@ strategy: sma_cross
 timeframe: 5m
 symbols: []
 params: {fast: 5, slow: 20, weight: 0.1}
+# 당일 청산: 켜면 마감 30분 전 신규 매수 중단, 20분 전 보유 전량 매도
+intraday: {flatten: false, flatten_minutes: 20, entry_cutoff_minutes: 30}

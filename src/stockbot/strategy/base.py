@@ -12,11 +12,11 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Any, ClassVar, Protocol
+from typing import Any, ClassVar, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from stockbot.data.bars import Bar, Timeframe
 from stockbot.domain import Fill, Position, Signal
@@ -51,6 +51,36 @@ class NoParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+IntradayPhase = Literal["normal", "no_entry", "flatten"]
+
+
+class IntradaySpec(BaseModel):
+    """당일 청산 (단타). 전략 YAML 의 `intraday:` 로 켜고 끈다. 기본은 꺼짐.
+
+    - flatten: 켜면 정규장 마감 flatten_minutes 분 전부터 보유 전량 매도, 미체결 매수 취소.
+    - entry_cutoff_minutes: 마감 이 분 전부터 신규 매수 금지 (청산 구간도 당연히 금지).
+    - 켜져 있으면 백테스트도 정규장 안에서만 매수하고 같은 시각에 청산한다.
+    국내 정규장 마감 15:20~15:30 은 동시호가라, 연속 매매 시간에 팔리도록 flatten_minutes 는 10분보다 크게 둔다.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    flatten: bool = False
+    flatten_minutes: int = Field(20, ge=1, le=120)
+    entry_cutoff_minutes: int = Field(30, ge=0, le=240)
+
+    def phase(self, now: datetime, close: datetime | None) -> IntradayPhase:
+        """정규장 마감 시각 기준 지금 단계. 꺼져 있거나 마감 시각을 모르면 normal."""
+        if not self.flatten or close is None:
+            return "normal"
+        left = close - now
+        if left <= timedelta(minutes=self.flatten_minutes):
+            return "flatten"
+        if left <= timedelta(minutes=self.entry_cutoff_minutes):
+            return "no_entry"
+        return "normal"
+
+
 class Strategy(ABC):
     """모든 전략의 베이스.
 
@@ -59,6 +89,7 @@ class Strategy(ABC):
 
     key: ClassVar[str] = ""
     Params: ClassVar[type[BaseModel]] = NoParams
+    intraday: IntradaySpec = IntradaySpec()  # 전략 YAML 의 intraday: 로 바뀐다 (build_strategy)
 
     def __init__(
         self,

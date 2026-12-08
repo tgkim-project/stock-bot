@@ -77,7 +77,15 @@ strategy: sma_cross       # 등록된 전략 키, 또는 "패키지.모듈:클�
 timeframe: 1d             # 1d / 1m 3m 5m 10m 15m 30m 60m ...
 symbols: ["005930", "000660"]   # 종목 코드는 반드시 따옴표로 (000660 → 숫자 432 로 읽힘)
 params: {fast: 5, slow: 20, weight: 0.1}
+intraday:                 # 당일 청산 (생략하면 꺼짐)
+  flatten: true           # 켜기/끄기
+  flatten_minutes: 20     # 마감 N분 전부터 미체결 매수 취소 + 보유 전량 매도
+  entry_cutoff_minutes: 30  # 마감 N분 전부터 신규 매수 안 함
 ```
+
+당일 청산을 켜면 백테스트·페이퍼·실거래 모두 같은 규칙으로 돈다. 마감 시각은 국내는 토스 장 운영 정보(조기 마감 반영),
+미국은 뉴욕 16:00. 청산 매도는 일 주문 수 한도에서 빠지지만 킬스위치·종목 상태 확인은 그대로 받는다.
+백테스트에서는 정규장 시작 전 봉의 매수도 막으므로 분봉 전략에만 쓴다 (일봉 전략에 켜면 매수가 나가지 않는다).
 
 코드는 `stockbot.strategy.Strategy` 를 상속해 `on_bar(bar, ctx)` 에서 `Signal(symbol, target_weight=...)` 목록을 돌려주면 된다.
 `ctx.history(symbol, n)` 은 방금 완성된 봉까지만 준다. 예제: `src/stockbot/strategy/sma_cross.py`.

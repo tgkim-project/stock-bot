@@ -23,6 +23,7 @@ from stockbot.data.bars import Bar
 from stockbot.domain import ZERO, Fill, OrderRequest, Position
 from stockbot.execution.costs import CostModel
 from stockbot.execution.sizing import floor_qty, order_for_signal
+from stockbot.market import market_date, regular_hours
 from stockbot.portfolio import Portfolio, RealizedTrade
 from stockbot.strategy.base import Strategy
 
@@ -198,6 +199,16 @@ class BacktestEngine:
         self.result.fills.append(fill)
         self.strategy.on_fill(fill, self.ctx)
 
+    def _intraday_phase(self, bar: Bar) -> str:
+        """당일 청산이 켜져 있으면: 정규장 전은 매수 금지, 마감 전 구간은 strategy.intraday 규칙 (기본 정규장 시간)."""
+        spec = self.strategy.intraday
+        if not spec.flatten:
+            return "normal"
+        opens, closes = regular_hours(bar.symbol, market_date(bar.symbol, bar.ts))
+        if bar.ts < opens:
+            return "no_entry"
+        return spec.phase(bar.ts, closes)
+
     # ── 메인 루프 ──────────────────────────────────────────
     def run(self) -> BacktestResult:
         started = False
@@ -226,6 +237,7 @@ class BacktestEngine:
 
             # 3. 전략 → 대기 주문
             for b in bars_now:
+                phase = self._intraday_phase(b)
                 for sig in self.strategy.on_bar(b, self.ctx):
                     if sig.symbol not in self.history:
                         log.warning("전략 종목 목록에 없는 신호 무시: %s", sig.symbol)
@@ -239,10 +251,19 @@ class BacktestEngine:
                         price=price,
                         current_qty=self.portfolio.position_qty(sig.symbol),
                     )
+                    if order is not None and order.side == "BUY" and phase != "normal":
+                        self.result.skipped.append(SkippedOrder(b.ts, order, "당일 청산: 신규 매수 금지 시간"))
+                        order = None
                     if order is None:
                         self.pending.pop(sig.symbol, None)
                     else:
                         self.pending[sig.symbol] = order
+                if phase == "flatten":
+                    held = self.portfolio.position_qty(b.symbol)
+                    if held > 0:
+                        self.pending[b.symbol] = OrderRequest(
+                            b.symbol, "SELL", held, reason="당일 청산", liquidation=True
+                        )
 
             # 4. 평가자산 기록
             invested = self.portfolio.market_value(self.last_prices)

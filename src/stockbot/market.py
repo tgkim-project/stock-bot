@@ -18,6 +18,8 @@ Market = Literal["kr", "us"]
 NEW_YORK = ZoneInfo("America/New_York")
 US_OPEN = time(9, 30)
 US_CLOSE = time(16, 0)
+KR_OPEN = time(9, 0)  # 국내 정규장 기본 시간 (실시간은 캘린더 API 값 우선, 백테스트는 이것)
+KR_CLOSE = time(15, 30)
 
 
 def market_of(symbol: str) -> Market:
@@ -50,6 +52,14 @@ def bar_is_final(symbol: str, interval: str, ts: datetime, now: datetime) -> boo
         return ts <= now
     tz = market_tz(symbol)
     return ts.astimezone(tz).date() < now.astimezone(tz).date()
+
+
+def regular_hours(symbol: str, day: date) -> tuple[datetime, datetime]:
+    """그 시장 현지 날짜의 기본 정규장 시작·마감 (특수일·휴장 미반영 — 백테스트·대체값용)."""
+    tz = market_tz(symbol)
+    if market_of(symbol) == "kr":
+        return datetime.combine(day, KR_OPEN, tzinfo=tz), datetime.combine(day, KR_CLOSE, tzinfo=tz)
+    return datetime.combine(day, US_OPEN, tzinfo=tz), datetime.combine(day, US_CLOSE, tzinfo=tz)
 
 
 def us_regular_open(now: datetime) -> bool:

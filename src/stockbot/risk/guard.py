@@ -13,7 +13,7 @@ from datetime import date, datetime
 
 from stockbot.clock import KST, now_utc
 from stockbot.data.calendar import MarketCalendar
-from stockbot.market import market_of, us_regular_open
+from stockbot.market import market_date, market_of, regular_hours, us_regular_open
 from stockbot.toss.errors import TossError
 from stockbot.toss.rest import TossRestClient
 
@@ -34,6 +34,21 @@ class SessionHours:
         except TossError as e:
             log.warning("장 운영 정보 조회 실패 → 장 닫힘으로 간주: %s", e)
             return False
+
+    async def regular_close(self, symbol: str, now: datetime) -> datetime | None:
+        """오늘(시장 현지 날짜) 정규장 마감 시각. 휴장이면 None. 국내는 캘린더 값(조기 마감 등 반영)."""
+        day = market_date(symbol, now)
+        if market_of(symbol) == "us":
+            return regular_hours(symbol, day)[1] if day.weekday() < 5 else None
+        if self._calendar is None:
+            return regular_hours(symbol, day)[1]
+        try:
+            cal = await self._calendar.day(day)
+        except TossError as e:
+            log.warning("장 운영 정보 조회 실패 → 기본 마감 15:30 으로 간주: %s", e)
+            return regular_hours(symbol, day)[1]
+        reg = cal.integrated.regular_market if cal.integrated else None
+        return reg.end_time if reg is not None else None
 
 
 def _matches(warning_type: str, patterns: Iterable[str]) -> bool:

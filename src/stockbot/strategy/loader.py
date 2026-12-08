@@ -20,7 +20,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from stockbot.data.bars import Timeframe, parse_timeframe
-from stockbot.strategy.base import Strategy, StrategyError
+from stockbot.strategy.base import IntradaySpec, Strategy, StrategyError
 from stockbot.strategy.sma_cross import SmaCross
 
 REGISTRY: dict[str, type[Strategy]] = {SmaCross.key: SmaCross}
@@ -37,6 +37,7 @@ class StrategySpec(BaseModel):
     timeframe: str = "1d"
     symbols: list[Any] = Field(min_length=1)
     params: dict[str, Any] = Field(default_factory=dict)
+    intraday: IntradaySpec = Field(default_factory=IntradaySpec)
 
     @field_validator("name")
     @classmethod
@@ -93,7 +94,9 @@ def resolve_class(ref: str) -> type[Strategy]:
 
 def build_strategy(spec: StrategySpec) -> Strategy:
     cls = resolve_class(spec.strategy)
-    return cls(spec.name, spec.symbols, spec.tf, spec.params)
+    strategy = cls(spec.name, spec.symbols, spec.tf, spec.params)
+    strategy.intraday = spec.intraday
+    return strategy
 
 
 def load_spec(path: Path) -> StrategySpec:
