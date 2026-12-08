@@ -72,7 +72,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_mkt.add_argument("--symbols", nargs="*", default=[], help="수급을 받을 국내 종목")
     p_mkt.add_argument("--top", type=int, default=0, help="거래대금 상위 N 종목도 대상에 넣기 (투자 유의 제외, 0~100)")
     p_mkt.add_argument("--since", type=date.fromisoformat, default=None, help="YYYY-MM-DD 이후 (기본: 설정의 history 기간)")
-    p_mkt.add_argument("--candles", action="store_true", help="대상 종목 1분봉도 받기 (→ data/stockbot.db)")
+    p_mkt.add_argument("--candles", action="store_true", help="대상 종목 1분봉도 받기 (→ data/market.db)")
 
     p_bars = sub.add_parser("bars", help="DB 에 저장된 봉 보기 (분봉은 1분봉을 리샘플링)")
     p_bars.add_argument("symbol")

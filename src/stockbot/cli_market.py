@@ -7,7 +7,8 @@
 3. 랭킹 스냅숏 (거래대금·상승·하락, 1일)      → data/market.db
 4. 대상 종목 = --symbols + 거래대금 상위 --top (투자 유의 제외)
    종목별 투자자별 매매동향·프로그램매매       → data/market.db
-5. --candles 면 대상 종목 1분봉                → data/stockbot.db (sync-data 와 같은 수집기)
+5. --candles 면 대상 종목 1분봉                → data/market.db (sync-data 와 같은 수집기)
+   학습용 분봉은 양이 많아 거래 DB(매일 백업됨)에 넣지 않는다.
 
 토큰은 data/token.json 캐시를 쓴다. 다른 봇이 돌고 있으면 토큰이 살아 있을 때만 실행할 것 (클라이언트당 토큰 1개).
 """
@@ -26,7 +27,7 @@ from stockbot.cli_data import _FATAL, _describe, default_since
 from stockbot.config import AppConfig, ConfigError, Secrets
 from stockbot.data.history import CandleSyncer
 from stockbot.data.market_sync import DailyReport, DailySeriesSyncer, IndexCandleSyncer
-from stockbot.storage import BarStore, connect
+from stockbot.storage import BarStore
 from stockbot.storage.market import MarketStore, connect_market
 from stockbot.toss.client import TossClient
 from stockbot.toss.errors import TossError
@@ -72,7 +73,6 @@ async def run_sync_market(
     failures = 0
 
     mconn = connect_market(config.market_db_path)
-    tconn = connect(config.db_path) if candles else None
     try:
         mstore = MarketStore(mconn)
         async with TossClient(
@@ -125,8 +125,7 @@ async def run_sync_market(
                     await step(f"{sym} 프로그램", daily("program", sym, since_1d))
 
                 if candles and universe:
-                    assert tconn is not None
-                    syncer = CandleSyncer(rest, BarStore(tconn), clock=clock)
+                    syncer = CandleSyncer(rest, BarStore(mconn), clock=clock)
                     for sym in universe:
                         await step(
                             f"{sym} 1분봉", _describe_async(syncer.sync(sym, "1m", kst_midnight(since_1m)))
@@ -135,8 +134,6 @@ async def run_sync_market(
                 out("[SKIP] 나머지 - 인증/접속 문제라 중단합니다")
     finally:
         mconn.close()
-        if tconn is not None:
-            tconn.close()
     return 1 if failures else 0
 
 

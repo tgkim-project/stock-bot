@@ -138,7 +138,7 @@ async def test_sync_market_cli(app_config, secrets, api):
     assert m.count_daily("market_investor", "KOSPI") == 8  # 12-01 ~ 12-08
     assert m.count_daily("program", "000660") == 8
     assert [r.symbol for r in m.latest_ranking("MARKET_TRADING_AMOUNT", "1d")][:2] == ["000660", "005930"]
-    # 거래 DB 는 --candles 없으면 만들지도 않는다
+    # 거래 DB 는 건드리지 않는다
     assert not app_config.db_path.exists()
     # 조회만: 주문 API 호출 없음
     assert all(c.request.method == "GET" or c.request.url.path == "/oauth2/token" for c in api.calls)
@@ -148,3 +148,23 @@ async def test_sync_market_rejects_us_symbols(app_config, secrets, api):
     lines: list[str] = []
     assert await run_sync_market(app_config, secrets, symbols=["AAPL"], out=lines.append) == 2
     assert not api.calls
+
+
+async def test_sync_market_candles_go_to_market_db(app_config, secrets, api):
+    for sym in ("KOSPI", "KOSDAQ"):
+        api.get(f"/api/v1/market-indicators/{sym}/candles").mock(side_effect=index_route())
+        api.get(f"/api/v1/market-indicators/{sym}/investor-trading").mock(side_effect=series_route(total=5))
+    api.get("/api/v1/rankings").respond(json=ranking_json([]))
+    api.get(url__regex=r"/api/v1/stocks/\d+/investor-trading").mock(side_effect=series_route(total=5))
+    api.get(url__regex=r"/api/v1/stocks/\d+/program-trades").mock(side_effect=series_route(total=5))
+    candle = {"timestamp": "2026-12-08T09:01:00+09:00", "openPrice": "100", "highPrice": "100", "lowPrice": "100",
+              "closePrice": "100", "volume": "5", "currency": "KRW"}
+    api.get("/api/v1/candles").respond(json={"result": {"candles": [candle], "nextBefore": None}})
+    lines: list[str] = []
+    code = await run_sync_market(
+        app_config, secrets, symbols=["005930"], since=date(2026, 12, 1), candles=True,
+        out=lines.append, clock=lambda: NOW, sleep=FakeTime().sleep,
+    )
+    assert code == 0, chr(10).join(lines)
+    assert BarStore(connect_market(app_config.market_db_path)).count("005930", "1m") == 1
+    assert not app_config.db_path.exists()
